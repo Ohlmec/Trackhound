@@ -1,0 +1,170 @@
+import json
+
+from app import downloader
+from app import slskd as sk
+from app.db import DB
+
+
+def f(name, size=40_000_000, ext=None, bitRate=None, length=420, locked=False):
+    return {"filename": name, "size": size, "extension": ext or name.rsplit(".", 1)[-1],
+            "bitRate": bitRate, "length": length, "isLocked": locked}
+
+
+def resp(user, files, free=True, queue=0, speed=1_000_000):
+    return {"username": user, "files": files, "hasFreeUploadSlot": free, "queueLength": queue, "uploadSpeed": speed}
+
+
+def test_query_and_keywords():
+    assert sk.mix_keywords("Kevin de Vries Remix") == ["kevin", "de", "vries"]
+    assert sk.mix_keywords("Extended Mix") == []
+    assert sk.first_artist("Adriatique & Marino Canal feat. X") == "Adriatique"
+    assert sk.query_for("Röyksopp", "What Else Is There? (feat. Karin)", "Trentemøller Remix") == \
+        "royksopp what else is there trentemoller"
+    assert sk.query_for("Anyma", "Eternity", "Extended Mix") == "anyma eternity"
+
+
+def test_choose_prefers_flac_then_mp3_320():
+    responses = [
+        resp("lowmp3", [f("Music\\Anyma - Eternity (Extended Mix).mp3", bitRate=192)]),
+        resp("mp3", [f("Music\\Anyma - Eternity (Extended Mix).mp3", size=17_000_000, bitRate=320)]),
+        resp("flac", [f("Music/Anyma/Anyma - Eternity (Extended Mix).flac")], free=False, queue=5),
+    ]
+    best = sk.choose(responses, "Anyma", "Eternity", "Extended Mix")
+    assert (best.username, best.fmt) == ("flac", "FLAC")
+    best = sk.choose(responses[:2], "Anyma", "Eternity", "Extended Mix")
+    assert (best.username, best.fmt) == ("mp3", "MP3 320")
+    assert sk.choose(responses[:1], "Anyma", "Eternity", "Extended Mix") is None
+
+
+def test_mp3_bitrate_estimated_from_size():
+    r = [resp("u", [f("Anyma - Eternity.mp3", size=16_800_000, length=420)])]  # 320 kbps
+    assert sk.choose(r, "Anyma", "Eternity", None).fmt == "MP3 320"
+    r = [resp("u", [f("Anyma - Eternity.mp3", size=10_000_000, length=420)])]  # ~190 kbps
+    assert sk.choose(r, "Anyma", "Eternity", None) is None
+
+
+def test_choose_rejects_wrong_versions():
+    files = [
+        f("Folamour - Ivory.flac", locked=True),
+        f("Folamour - Ivory (Radio Edit).flac", length=200),
+        f("Folamour - Ivory (Someone Remix).flac"),
+        f("Folamour - Ivory.flac", length=60),  # preview snippet
+        f("Other Artist - Ivory.flac"),
+    ]
+    assert sk.choose([resp("u", files)], "Folamour", "Ivory", None) is None
+    files.append(f("Folamour - Ivory (Original Mix).flac"))
+    assert sk.choose([resp("u", files)], "Folamour", "Ivory", None).filename.endswith("(Original Mix).flac")
+    # Wanted remix must be the right one
+    r = [resp("u", [f("Folamour - Ivory (Someone Remix).flac"), f("Folamour - Ivory (Kevin de Vries Remix).flac")])]
+    assert "Kevin de Vries" in sk.choose(r, "Folamour", "Ivory", "Kevin de Vries Remix").filename
+    # Reference length rejects edits when known
+    r = [resp("u", [f("Folamour - Ivory.flac", length=300)])]
+    assert sk.choose(r, "Folamour", "Ivory", None, ref_length=420) is None
+    assert sk.choose(r, "Folamour", "Ivory", None, ref_length=305) is not None
+
+
+def test_choose_skips_users_and_ranks_slots():
+    files = [f("Anyma - Eternity.flac")]
+    r = [resp("busy", files, free=False, queue=40), resp("free", files)]
+    assert sk.choose(r, "Anyma", "Eternity", None).username == "free"
+    assert sk.choose(r, "Anyma", "Eternity", None, skip_users={"free"}).username == "busy"
+
+
+def test_transfer_outcome():
+    assert sk.transfer_outcome("Completed, Succeeded") == "done"
+    assert sk.transfer_outcome("Completed, Rejected") == "failed"
+    assert sk.transfer_outcome("Queued, Remotely") is None
+
+
+class FakeServer:
+    """Answers slskd and gluetun API calls through the opener hook."""
+
+    def __init__(self, responses=None, port=41234, listen=50300):
+        self.responses, self.port, self.listen = responses or [], port, listen
+        self.calls, self.enqueued, self.transfers = [], [], []
+
+    def __call__(self, req, timeout):
+        path = req.full_url.split("://", 1)[1].split("/", 1)[1]
+        path = "/" + path.split("?")[0]
+        body = json.loads(req.data) if req.data else None
+        self.calls.append((req.get_method(), path, body, req.get_header("X-api-key")))
+        m = req.get_method()
+        if path == "/v1/portforward":
+            return json.dumps({"port": self.port}).encode()
+        if path == "/api/v0/options" and m == "GET":
+            return json.dumps({"soulseek": {"listenPort": self.listen}}).encode()
+        if path == "/api/v0/options" and m == "PATCH":
+            self.listen = body["soulseek"]["listenPort"]
+            return b""
+        if path == "/api/v0/searches" and m == "POST":
+            return json.dumps({"id": body["id"], "isComplete": False}).encode()
+        if path.startswith("/api/v0/searches/") and path.endswith("/responses"):
+            return json.dumps(self.responses).encode()
+        if path.startswith("/api/v0/searches/"):
+            return json.dumps({"isComplete": True}).encode() if m == "GET" else b""
+        if path.startswith("/api/v0/transfers/downloads/") and m == "POST":
+            self.enqueued.append((path.rsplit("/", 1)[1], body))
+            return b""
+        if path == "/api/v0/transfers/downloads/":
+            return json.dumps(self.transfers).encode()
+        raise AssertionError(f"unexpected {m} {path}")
+
+
+def test_sync_port():
+    srv = FakeServer()
+    g, s = sk.Gluetun("http://gluetun:8000", "gk", opener=srv), sk.Slskd("http://gluetun:5030", "sk", opener=srv)
+    assert sk.sync_port(g, s) == "listen port set to 41234"
+    assert srv.listen == 41234
+    assert sk.sync_port(g, s) == "port 41234 already set"
+    assert ("GET", "/v1/portforward", None, "gk") in srv.calls
+
+
+def _db_with_track(tmp_path, artist="Anyma", title="Eternity", mix="Extended Mix"):
+    db = DB(tmp_path / "s.db")
+    rows = [{"artist": artist, "title": title, "mix": mix, "is_id": 0, "set_title": "Anyma @ Afterlife"},
+            {"artist": "ID", "title": "ID", "mix": None, "is_id": 1, "set_title": "Anyma @ Afterlife"}]
+    assert db.queue_downloads(rows) == 1
+    assert db.queue_downloads(rows) == 0  # deduped
+    return db
+
+
+def test_worker_queues_and_refreshes(tmp_path):
+    db = _db_with_track(tmp_path)
+    name = "Music\\Anyma - Eternity (Extended Mix).flac"
+    srv = FakeServer([resp("peer1", [f(name)])])
+    client = sk.Slskd("http://gluetun:5030", "sk", opener=srv)
+    assert downloader.run(db, client, gap=0, sleep=lambda s: None) == 1
+    row = db.downloads()[0]
+    assert (row["state"], row["username"], row["fmt"]) == ("queued", "peer1", "FLAC")
+    assert srv.enqueued == [("peer1", [{"filename": name, "size": 40_000_000}])]
+
+    srv.transfers = [{"username": "peer1", "directories": [{"files": [
+        {"username": "peer1", "filename": name, "state": "InProgress", "percentComplete": 42.0}]}]}]
+    downloader.refresh(db, client)
+    assert db.downloads()[0]["percent"] == 42.0
+    srv.transfers[0]["directories"][0]["files"][0]["state"] = "Completed, Rejected"
+    downloader.refresh(db, client)
+    row = db.downloads()[0]
+    assert row["state"] == "pending" and row["skip_users"] == "peer1"
+    # Next pass skips peer1, finds nothing else, so it's not found
+    downloader.run(db, client, gap=0, sleep=lambda s: None)
+    assert db.downloads()[0]["state"] == "not_found"
+    assert db.retry_downloads() == 1 and db.downloads()[0]["state"] == "pending"
+
+
+def test_worker_handles_slskd_down(tmp_path):
+    db = _db_with_track(tmp_path)
+
+    def down(req, timeout):
+        raise OSError("connection refused")
+
+    downloader.run(db, sk.Slskd("http://gluetun:5030", "sk", opener=down), gap=0, sleep=lambda s: None)
+    row = db.downloads()[0]
+    assert row["state"] == "error" and "connection refused" in row["message"]
+
+
+def test_part_numbers_soulseek():
+    r = [resp("u", [f("Artist - Doin' Alright (Part 1).flac"), f("Artist - Doin' Alright Pt. 2.flac")])]
+    assert "Pt. 2" in sk.choose(r, "Artist", "Doin' Alright (Part 2)", None).filename
+    assert sk.choose([resp("u", [f("Artist - Doin' Alright (Part 1).flac")])], "Artist", "Doin' Alright (Part 2)", None) is None
+    assert sk.mix_keywords("Part 2") == [] and sk.part_number("Pt. II") == "2"

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="bar">
+  <div>
+    {% if running %}<strong>Scan running…</strong> refresh in a few minutes.
+    {% elif runs %}Last scan: {{ runs[0].started_at[:16].replace('T', ' ') }} UTC,
+      <span class="status-{{ runs[0].status }}">{{ runs[0].status }}</span>, {{ runs[0].new_sets }} new sets.
+      {% if runs[0].message %}<span class="muted">{{ runs[0].message }}</span>{% endif %}
+    {% else %}No scans yet.{% endif %}
+    <span class="muted">Next scheduled: {{ next_run }}</span>
+  </div>
+  <form method="post" action="/scan"><button {% if running %}disabled{% endif %}>Scan now</button></form>
+</section>
+
+<form class="filters" method="get" action="/">
+  <label>Last <input type="number" name="days" value="{{ days }}" min="1" max="90"> days</label>
+  <label>Genre
+    <select name="genre"><option value="">All</option>
+      {% for g in genres %}<option {% if g == genre %}selected{% endif %}>{{ g }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>DJ
+    <select name="dj"><option value="">All</option>
+      {% for d in djs %}<option {% if d == dj %}selected{% endif %}>{{ d }}</option>{% endfor %}
+    </select>
+  </label>
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <button>Filter</button>
+</form>
+
+<section class="bar">
+  <div>{{ picked }} set{{ '' if picked == 1 else 's' }} picked.</div>
+  <div class="actions">
+    {% if downloads_enabled %}<form method="post" action="/downloads/queue" class="inline"><button class="btn primary">Download picks{% if soulseek_enabled %} on Soulseek{% endif %}</button></form>{% endif %}
+    <a class="btn" href="/beatport">Beatport</a>
+    <a class="btn" href="/export/soulseek">Soulseek CSV</a>
+    <a class="btn" href="/export/csv">Full CSV</a>
+    <a class="btn" href="/export/text" target="_blank">Text list</a>
+  </div>
+</section>
+
+{% if pending %}
+<p class="muted">{{ pending|length }} set{{ '' if pending|length == 1 else 's' }} from 1001Tracklists still need their tracks. Open each on 1001Tracklists and click your <a href="/send">Send to Trackhound</a> button.</p>
+{% endif %}
+{% if not sets %}<p class="muted">No sets in this window yet. Check the watchlist, then hit Scan now.</p>{% endif %}
+<table class="sets">
+  {% set q = 'days=%s&genre=%s&dj=%s' % (days, genre|urlencode, dj|urlencode) %}
+  <thead><tr><th>Pick</th>
+    <th><a class="sort {{ 'on' if sort != 'dj' }}" href="/?{{ q }}">Date</a></th>
+    <th><a class="sort {{ 'on' if sort == 'dj' }}" href="/?{{ q }}&sort=dj">DJ</a></th><th>Set</th><th>Genres</th><th>Tracks</th><th>Found via</th><th></th></tr></thead>
+  <tbody>
+  {% for s in sets %}
+  <tr class="{{ 'picked' if s.picked }}">
+    <td>
+      <form method="post" action="/set/{{ s.id }}/picked">
+        <input type="hidden" name="value" value="{{ 0 if s.picked else 1 }}">
+        <input type="hidden" name="back" value="/?{{ q }}&sort={{ sort }}">
+        <button class="tick" title="{{ 'Unpick' if s.picked else 'Pick' }}">{{ '✓' if s.picked else '+' }}</button>
+      </form>
+    </td>
+    <td class="nowrap">{{ s.set_date or '' }}</td>
+    <td class="dj">{% if s.dj %}<a href="/?days={{ days }}&genre={{ genre|urlencode }}&dj={{ s.dj|urlencode }}&sort={{ sort }}" title="Only this DJ">{{ s.dj }}</a>{% endif %}</td>
+    <td><a href="/set/{{ s.id }}" title="{{ s.title }}">{{ s.set_name }}</a></td>
+    <td class="muted">{{ s.genres }}</td>
+    <td class="nowrap">{% if s.tracks_fetched_at %}{{ s.n_tracks }}{% else %}<a href="{{ s.url }}" target="_blank" rel="noopener" title="Open on 1001Tracklists, then click Send to Trackhound">pending</a>{% endif %}
+      {% if s.tracks_total %}<span class="muted">({{ s.tracks_ided }}/{{ s.tracks_total }} IDed)</span>{% endif %}</td>
+    <td class="muted">{{ s.found_via }}</td>
+    <td>
+      <form method="post" action="/set/{{ s.id }}/hidden">
+        <input type="hidden" name="value" value="1">
+        <input type="hidden" name="back" value="/?{{ q }}&sort={{ sort }}">
+        <button class="link" title="Hide this set">hide</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

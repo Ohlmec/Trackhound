@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Watchlist{% endblock %}
+{% block body %}
+<h1>Watchlist</h1>
+<p class="muted">DJ entries pull every new set from that DJ. Genre entries pull the newest sets in that genre from anyone, capped per scan.
+The weekly scan reads MixesDB, using the MixesDB column (a DJ's name, or MixesDB's closest genre; "none" means MixesDB has no match).
+"Listed" is how many pages that category had on the last scan; 0 usually means the MixesDB name is spelled differently there.</p>
+
+<div class="cols">
+<form class="card" method="post" action="/watchlist/add">
+  <h2>Add a DJ</h2>
+  <input type="hidden" name="kind" value="dj">
+  <label>Name <input name="name" placeholder="Eric Prydz" required></label>
+  <label>1001Tracklists URL (optional) <input name="slug" placeholder="https://www.1001tracklists.com/artist/eric-prydz/tracklists.html"></label>
+  <label>MixesDB name, if different (optional; comma-separate duos) <input name="mixesdb" placeholder="same as Name"></label>
+  <button>Add DJ</button>
+</form>
+<form class="card" method="post" action="/watchlist/add">
+  <h2>Add a genre</h2>
+  <input type="hidden" name="kind" value="genre">
+  <label>Genre <select name="slug">{% for slug, name in all_genres %}<option value="{{ slug }}">{{ name }}</option>{% endfor %}</select></label>
+  <label>Max sets per scan <input name="cap" type="number" min="1" max="15" placeholder="{{ genre_cap }}"></label>
+  <button>Add genre</button>
+</form>
+</div>
+
+<table>
+  <thead><tr><th>Type</th><th>Name</th><th>MixesDB</th><th>1001TL slug</th><th>Cap</th><th>Listed</th><th></th></tr></thead>
+  <tbody>
+  {% for w in watch %}
+  <tr>
+    <td>{{ 'DJ' if w.kind == 'dj' else 'Genre' }}</td>
+    <td>{{ w.name }}</td>
+    <td><form class="inline" method="post" action="/watchlist/{{ w.id }}/mixesdb">
+      <input name="mixesdb" value="{{ w.mixesdb or '' }}" placeholder="none" title="MixesDB categories, comma-separated">
+      <button class="link">save</button></form></td>
+    <td class="muted">{{ w.slug }}</td>
+    <td>{{ w.cap or ('' if w.kind == 'dj' else genre_cap) }}</td>
+    <td>{% if w.last_checked %}<span class="{{ 'warn' if w.last_listed == 0 }}">{{ w.last_listed }}</span>{% else %}<span class="muted">not yet</span>{% endif %}</td>
+    <td><form method="post" action="/watchlist/{{ w.id }}/remove"><button class="link">remove</button></form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

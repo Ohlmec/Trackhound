@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Beatport{% endblock %}
+{% block body %}
+<h1>Beatport</h1>
+{% if beatport_enabled %}
+<section class="bar">
+  <div class="muted">Looks up {{ 'this set' if set_id else 'your picked sets' }} on Beatport with the <strong>throwaway</strong> login. Your main account is never used by the app.</div>
+  <div class="actions">
+    <form method="post" action="/beatport/match" class="inline">
+      {% if set_id %}<input type="hidden" name="set_id" value="{{ set_id }}">{% endif %}
+      <button class="btn primary" {% if running or not rows %}disabled{% endif %}>{{ 'Working…' if running else 'Match on Beatport' }}</button>
+    </form>
+    <form method="post" action="/beatport/playlist" class="inline">
+      {% if set_id %}<input type="hidden" name="set_id" value="{{ set_id }}">{% endif %}
+      <button class="btn" {% if running or not rows %}disabled{% endif %}>Also build throwaway playlist</button>
+    </form>
+  </div>
+</section>
+{% if runs %}
+<ul class="runs">
+{% for p in runs %}
+  <li><span class="pill {{ 'done' if p.status == 'done' else ('error' if p.status in ('error', 'empty') else 'queued') }}">{{ p.status }}</span>
+    {{ p.name }}
+    {% if p.bp_id %}· <a href="https://www.beatport.com/library/playlists/{{ p.bp_id }}" target="_blank" rel="noopener">open on Beatport</a>{% endif %}
+    {% if p.status == 'done' %}<span class="muted">· {{ p.found }} added, {{ p.missing }} not on Beatport</span>{% endif %}
+    {% if p.message %}<span class="muted">· {{ p.message }}</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% else %}
+<p class="muted">To build playlists automatically, put your throwaway Beatport login in <code>.env</code> (<code>BEATPORT_USERNAME</code> / <code>BEATPORT_PASSWORD</code>). Until then, use the search links below.</p>
+{% endif %}
+{% if links %}
+<section class="links">
+  <h2>Exact links for your main account <span class="muted">({{ links|length }} tracks, set order)</span></h2>
+  <p class="muted">Sign in to beatport.com with your main account, open these and add each track to a playlist. Your browser may block "Open all" after the first tab until you allow pop-ups for this page.</p>
+  <div class="actions">
+    <button class="btn" id="copy-links">Copy all</button>
+    <button class="btn" id="open-links">Open all</button>
+    <button class="btn" id="open-next" title="Opens the next 10, for browsers that block lots of tabs">Open next 10</button>
+    <a class="btn" href="/export/beatport-links{{ '?set_id=%d' % set_id if set_id else '' }}" target="_blank">Text file</a>
+  </div>
+  <textarea id="link-box" readonly rows="{{ [links|length, 8]|min }}">{% for l in links %}{{ l.url }}
+{% endfor %}</textarea>
+</section>
+<script>
+(() => {
+  const box = document.getElementById('link-box');
+  const urls = box.value.split('\n').filter(u => u.startsWith('https://www.beatport.com/'));
+  let next = 0;
+  const open = (list) => list.forEach(u => window.open(u, '_blank', 'noopener'));
+  document.getElementById('copy-links').addEventListener('click', (e) => {
+    box.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) {}
+    if (!ok && navigator.clipboard) { navigator.clipboard.writeText(box.value).then(() => { ok = true; }); }
+    e.target.textContent = ok ? 'Copied' : 'Selected: press Cmd+C';
+  });
+  document.getElementById('open-links').addEventListener('click', () => open(urls));
+  document.getElementById('open-next').addEventListener('click', (e) => {
+    open(urls.slice(next, next + 10));
+    next = Math.min(next + 10, urls.length);
+    e.target.textContent = next >= urls.length ? 'All opened' : `Open next 10 (${next}/${urls.length})`;
+  });
+})();
+</script>
+{% endif %}
+<h2>All tracks</h2>
+<ol class="bp">
+{% for r in rows %}
+  {% set m = matches.get(track_key(r.artist, r.title, r.mix)) %}
+  <li>{% if m and m.bp_id %}<a href="{{ track_url(m.bp_id, m.slug) }}" target="_blank" rel="noopener">{{ r.artist }} - {{ r.title }}{% if r.mix %} ({{ r.mix }}){% endif %}</a>
+      <span class="muted">matched: {{ m.mix or '' }}{% if m.length_s %} · {{ m.length_s // 60 }}:{{ '%02d' % (m.length_s % 60) }}{% endif %}{% if m.bpm %} · {{ m.bpm }} BPM{% endif %}{% if m.musical_key %} · {{ m.musical_key }}{% endif %}</span>
+    {% else %}<a href="{{ beatport_url(r) }}" target="_blank" rel="noopener">{{ r.artist }} - {{ r.title }}{% if r.mix %} ({{ r.mix }}){% endif %}</a>
+      <span class="muted">{% if m %}not found on Beatport · {% endif %}search · {{ r.label or '' }} · {{ r.set_title }}</span>{% endif %}</li>
+{% else %}
+  <li class="muted">No sets picked yet.</li>
+{% endfor %}
+</ol>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Downloads{% endblock %}
+{% block body %}
+<h1>Downloads</h1>
+{% if not enabled and not soundcloud and not youtube %}
+<p class="banner">Soulseek isn't set up yet. Fill in the Soulseek and VPN lines in <code>.env</code> and start with <code>docker compose --profile soulseek up -d</code>. See the README.</p>
+{% else %}
+{% if error %}<p class="banner">Can't reach slskd right now: {{ error }}</p>{% endif %}
+<section class="bar">
+  <div>
+    {% for state, n in counts.items() %}<span class="pill {{ state }}">{{ n }} {{ state.replace('_', ' ') }}</span> {% endfor %}
+    {% if running %}<span class="muted">Searching…</span>{% endif %}
+  </div>
+  <div class="actions">
+    <form method="post" action="/downloads/retry" class="inline"><button class="btn">Retry not found / failed</button></form>
+    {% if library_roots %}<form method="post" action="/library/scan" class="inline"><button class="btn" {% if library_running %}disabled{% endif %} title="Re-read your library folders">{% if library_running %}Scanning library…{% else %}Rescan library{% endif %}</button></form>{% endif %}
+  </div>
+</section>
+<p class="muted">{% if enabled %}Soulseek: FLAC first, MP3 320 if there's no FLAC, nothing lower. Radio edits and wrong remixes are skipped.{% else %}Soulseek isn't set up, so everything goes to the fallbacks below.{% endif %}
+{% if soundcloud %}Anything Soulseek can't find is tried on SoundCloud: the uploader's own download first{% if sc_streams %}, then the stream as a last resort. Streams are lossy (about 128 to 160 kbps) and are marked <span class="pill lowq">low quality</span> here, with <code>[SC 160k]</code> in the file name and a comment tag{% endif %}.{% endif %}
+{% if youtube %}Whatever's still missing is tried on YouTube Music as a last resort. Those files are lossy (about 128 kbps) and marked <span class="pill lowq">low quality</span>, with <code>[YT 128k]</code> in the file name.{% endif %}
+FLAC and 320 files are checked for fake quality (a FLAC made from an MP3 stops around 16 kHz); a <span class="pill suspect">suspect</span> file is kept, and the app looks for a better copy from someone else. Files land in your music folder under <code>complete/</code>.
+{% if library_count %}Your library: {{ library_count }} files{% if library_scanned %}, scanned {{ library_scanned[:16].replace('T', ' ') }} UTC{% endif %}. Tracks you already own as lossless or 320 show as <span class="pill owned">owned</span> and aren't downloaded.{% endif %}</p>
+{% endif %}
+<table class="sets">
+  <thead><tr><th>Track</th><th>Status</th><th>File</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.artist }} - {{ r.title }}{% if r.mix %} ({{ r.mix }}){% endif %}<div class="muted">{{ r.set_title or '' }}</div></td>
+    <td><span class="pill {{ r.state }}">{{ r.state.replace('_', ' ') }}</span>{% if r.flag %} <span class="pill lowq" title="Lossy {{ 'YouTube' if r.source == 'youtube' else 'SoundCloud' }} file, not lossless or 320">low quality</span>{% endif %}{% if r.quality == 'suspect' %} <span class="pill suspect" title="Frequencies stop at {{ r.cutoff_khz }} kHz: probably transcoded from a lower-quality file">suspect · {{ r.cutoff_khz }} kHz</span>{% endif %}{% if r.state == 'queued' and r.percent %} {{ r.percent|round|int }}%{% endif %}
+      {% if r.message %}<div class="muted">{{ r.message }}</div>{% endif %}</td>
+    <td>{% if r.state == 'owned' %}<span class="muted">already yours</span>{% elif r.filename %}{{ r.fmt }}{% if r.quality == 'ok' and r.cutoff_khz %} <span class="muted" title="Checked: real content up to {{ r.cutoff_khz }} kHz">✓ {{ r.cutoff_khz }} kHz</span>{% endif %} · {{ r.filename.replace('\\', '/').split('/')[-1] }}<div class="muted">from {% if r.source_url %}<a href="{{ r.source_url }}" target="_blank" rel="noopener">{{ r.username }}</a>{% else %}{{ r.username }}{% endif %}</div>{% endif %}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="3" class="muted">Nothing queued yet. Pick sets on the home page, then hit "Download picks".</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

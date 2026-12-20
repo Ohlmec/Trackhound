@@ -1,0 +1,94 @@
+services:
+  trackhound:
+    build: .
+    container_name: trackhound
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8090}:8080"   # web UI at http://<this machine>:8090
+    env_file: .env
+    volumes:
+      - ./data:/data                     # database and settings
+      - ${MUSIC_DIR:-./music}:/music     # finished downloads, one folder per set
+      # Music you already own, read-only, so it isn't downloaded again.
+      # Point these at your folders in .env; unset ones are empty placeholders.
+      - ${LIBRARY_DIR_1:-./library/1}:/library/1:ro
+      - ${LIBRARY_DIR_2:-./library/2}:/library/2:ro
+      - ${LIBRARY_DIR_3:-./library/3}:/library/3:ro
+    # Stays on your normal connection. Talks to slskd/gluetun at http://gluetun:5030 / :8000.
+
+  # --- Soulseek (optional). Only starts with the "soulseek" profile:
+  #     docker compose --profile soulseek up -d   (or COMPOSE_PROFILES=soulseek in .env)
+  gluetun:
+    image: qmcgaw/gluetun:v3
+    container_name: trackhound-gluetun
+    profiles: ["soulseek"]
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "${SLSKD_HOST_PORT:-5030}:5030"   # slskd web UI (it shares gluetun's network)
+    environment:
+      - TZ=${TZ:-UTC}
+      # Any provider gluetun supports. See the README for which ones forward a port.
+      - VPN_SERVICE_PROVIDER=${VPN_PROVIDER:-protonvpn}
+      - VPN_TYPE=${VPN_TYPE:-wireguard}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:-}
+      - OPENVPN_USER=${OPENVPN_USER:-}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:-}
+      - SERVER_COUNTRIES=${VPN_COUNTRIES:-}
+      - VPN_PORT_FORWARDING=${VPN_PORT_FORWARDING:-on}
+      - PORT_FORWARD_ONLY=${VPN_PORT_FORWARD_ONLY:-on}
+      - HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE={"auth":"apikey","apikey":"${GLUETUN_API_KEY:-}"}
+
+  # Runs once before slskd: creates MUSIC_DIR/complete and /incomplete (slskd
+  # crash-loops without them) and the empty share folder, then hands the music
+  # and slskd folders to PUID:PGID with dirs 775 / files 664.
+  music-dirs:
+    image: busybox:1.37
+    profiles: ["soulseek"]
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /music/complete /music/incomplete /app/empty-share &&
+        chown -R "$$PUID:$$PGID" /music /app &&
+        find /music -type d -exec chmod 775 {} + &&
+        find /music -type f -exec chmod 664 {} +
+    volumes:
+      - ${MUSIC_DIR:-./music}:/music
+      - ./slskd:/app
+
+  slskd:
+    image: slskd/slskd:latest
+    container_name: trackhound-slskd
+    profiles: ["soulseek"]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    network_mode: "service:gluetun"   # all Soulseek traffic goes through the VPN
+    depends_on:
+      gluetun:
+        condition: service_started
+      music-dirs:
+        condition: service_completed_successfully
+    environment:
+      - TZ=${TZ:-UTC}
+      - SLSKD_UMASK=002                   # new files 664, folders 775
+      - SLSKD_SLSK_USERNAME=${SOULSEEK_USERNAME:-}
+      - SLSKD_SLSK_PASSWORD=${SOULSEEK_PASSWORD:-}
+      - SLSKD_USERNAME=${SLSKD_WEB_USERNAME:-slskd}
+      - SLSKD_PASSWORD=${SLSKD_WEB_PASSWORD:-}
+      - SLSKD_API_KEY=${SLSKD_API_KEY:-}
+      - SLSKD_DOWNLOADS_DIR=/music/complete
+      - SLSKD_INCOMPLETE_DIR=/music/incomplete
+      # Needed for Trackhound's run-time listen-port update (PATCH /api/v0/options).
+      - SLSKD_REMOTE_CONFIGURATION=true
+      # Shares an empty folder unless you set this (e.g. /music/complete). See the README.
+      - SLSKD_SHARED_DIR=${SLSKD_SHARED_DIR:-/app/empty-share}
+    volumes:
+      - ./slskd:/app                       # slskd config and state
+      - ${MUSIC_DIR:-./music}:/music       # downloads land in MUSIC_DIR/complete

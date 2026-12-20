@@ -1,0 +1,10 @@
+.venv
+data
+.env
+.git
+tests
+__pycache__
+.pytest_cache
+slskd
+music
+library/

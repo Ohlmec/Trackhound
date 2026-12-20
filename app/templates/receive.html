@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Send to Trackhound</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main>
+<h1>Send to Trackhound</h1>
+<p id="status">Waiting for the page…</p>
+<p><a href="/">Open Trackhound</a></p>
+<script>
+const ORIGINS = ['https://www.1001tracklists.com', 'https://1001tracklists.com', 'https://www.beatport.com', 'https://beatport.com', 'https://open.spotify.com'];
+const status = document.getElementById('status');
+let done = false;
+window.addEventListener('message', async (e) => {
+  if (done || !ORIGINS.includes(e.origin) || !e.data || typeof e.data.html !== 'string') return;
+  done = true;
+  status.textContent = 'Saving…';
+  try {
+    const r = await fetch('/import', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                      body: JSON.stringify({url: e.data.url, html: e.data.html})});
+    const j = await r.json();
+    if (!r.ok) { status.textContent = j.error || ('Failed: HTTP ' + r.status); return; }
+    if (j.kind === 'spotify') {
+      status.innerHTML = '';
+      status.append(`Saved "${j.name}": ${j.added} new tracks, ${j.tracks} in all. `
+        + (j.downloading ? 'Downloads are queued' + (j.lookup ? ' after matching each track on Beatport' : '') + '. ' : '')
+        + (j.capped ? 'Spotify only shows the first 100 tracks this way; for the rest, upload an Exportify CSV on the Send button page. ' : ''));
+      const a = document.createElement('a'); a.href = '/set/' + j.set_id; a.textContent = 'Open it';
+      status.append(a);
+      return;
+    }
+    if (j.kind === 'beatport') {
+      status.innerHTML = '';
+      status.append(`Saved "${j.name}": ${j.added} new tracks, ${j.tracks} in all. `
+        + (j.downloading ? 'Downloads are queued' + (j.lookup ? ' after a quick Beatport lookup' : '') + '. ' : '')
+        + 'Long playlist? Send each page; they add up. ');
+      const a = document.createElement('a'); a.href = '/set/' + j.set_id; a.textContent = 'Open it';
+      status.append(a);
+      return;
+    }
+    status.textContent = j.kind === 'tracklist'
+      ? `Saved "${j.title}" with ${j.tracks} tracks.`
+      : `Found ${j.listed} sets on that page, added ${j.added} new ones. Open the ones you want and send them too.`;
+    if (j.kind === 'tracklist') setTimeout(() => window.close(), 2500);
+  } catch (err) {
+    status.textContent = 'Could not reach Trackhound: ' + err;
+  }
+});
+if (!window.opener) {
+  status.textContent = 'Open a tracklist or playlist page and click the "Send to Trackhound" bookmark there.';
+} else {
+  const ping = () => { if (!done) { ORIGINS.forEach(o => { try { window.opener.postMessage('ready', o); } catch (_) {} }); setTimeout(ping, 500); } };
+  ping();
+}
+</script>
+</main></body></html>

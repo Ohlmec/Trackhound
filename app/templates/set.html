@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ s.title }}{% endblock %}
+{% block body %}
+<h1>{{ s.title }}</h1>
+<p class="muted">{{ s.set_date }} · {{ s.genres }} · <a href="{{ s.url }}" target="_blank" rel="noopener">open on 1001Tracklists</a></p>
+<div class="actions">
+  <form method="post" action="/set/{{ s.id }}/picked">
+    <input type="hidden" name="value" value="{{ 0 if s.picked else 1 }}">
+    <input type="hidden" name="back" value="/set/{{ s.id }}">
+    <button>{{ 'Unpick' if s.picked else 'Pick this set' }}</button>
+  </form>
+  <a class="btn" href="/beatport?set_id={{ s.id }}">Beatport</a>
+  {% if downloads_enabled %}<form method="post" action="/downloads/queue" class="inline"><input type="hidden" name="set_id" value="{{ s.id }}"><button class="btn primary">Download{% if soulseek_enabled %} on Soulseek{% endif %}</button></form>{% endif %}
+  <a class="btn" href="/export/soulseek?set_id={{ s.id }}">Soulseek CSV</a>
+  <a class="btn" href="/export/csv?set_id={{ s.id }}">CSV</a>
+</div>
+{% if not tracks %}<p class="muted">Tracks not fetched yet. They come in on the next scan.</p>{% endif %}
+<table>
+  <thead><tr><th>#</th><th>Cue</th><th>Track</th><th>Label</th><th></th></tr></thead>
+  <tbody>
+  {% for t in tracks %}
+  <tr class="{{ 'unknown' if t.is_id }}">
+    <td>{{ t.position }}</td>
+    <td class="muted nowrap">{{ t.cue or '' }}</td>
+    <td>{{ t.artist }} - {{ t.title }}{% if t.mix %} <span class="mix">({{ t.mix }})</span>{% endif %}</td>
+    <td class="muted">{{ t.label or '' }}</td>
+    <td class="nowrap">{% if not t.is_id %}<a href="{{ beatport_url(t) }}" target="_blank" rel="noopener">Beatport</a>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
