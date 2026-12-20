@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Send button{% endblock %}
+{% block body %}
+<h1>Send pages to Trackhound</h1>
+<p>1001Tracklists blocks automated browsers, so Trackhound can't read it on its own. This button lets your normal browser do the reading: you look at a page, click the button, and Trackhound gets a copy.</p>
+
+<h2>Set it up once</h2>
+<ol>
+  <li>Show your bookmarks bar (Safari: View &gt; Show Favorites Bar. Chrome: Cmd+Shift+B).</li>
+  <li>Drag this button onto the bar: <a class="btn bookmarklet" href="{{ bookmarklet }}">Send to Trackhound</a></li>
+</ol>
+
+<h2>Use it</h2>
+<ul>
+  <li><strong>On a DJ page or genre page</strong> (for example <span class="muted">1001tracklists.com/artist/anyma/tracklists.html</span>): click it to add that page's recent sets. Their tracks show as "pending".</li>
+  <li><strong>On a tracklist page</strong>: click it to save that set with all its tracks. Do this for the pending sets you care about.</li>
+  <li><strong>On a Beatport playlist</strong> (yours or anyone's, on beatport.com): click it once the tracks have loaded. The playlist is saved as a set and its tracks are queued for download, filed into a "Beatport playlist - Name" folder. Only the page you're looking at is read; your Beatport account isn't used. If the playlist has several pages, send each one; they add up.</li>
+</ul>
+<p class="muted">Already have the button from before? Drag it again; the old one only knows 1001Tracklists.</p>
+<p class="muted">A small window opens and says what was saved; you can close it. If your browser blocks the popup, allow popups for 1001tracklists.com and beatport.com. The button sends to {{ base }}, so it only works where your browser can reach that address (usually your home network).</p>
+{% endblock %}

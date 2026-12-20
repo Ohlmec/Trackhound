@@ -1,2 +1,177 @@
 # Trackhound
+
 Trackhound sniffs out the tracks from your DJ set tracklists, flags fake 320s and upscaled FLACs, skips what you already own, and builds playlists you can import into your DJ software.
+
+Once a week it checks MixesDB for new sets from the DJs and genres on your watchlist, saves the tracklists, and gives you a web page to pick sets from. 1001Tracklists blocks automated browsers, so its sets come in through a **Send to Trackhound** bookmark you click in your own browser. Picked sets can go to:
+
+- **Soulseek** (optional): downloads through slskd behind a VPN, FLAC first, MP3 320 if there's no FLAC, filed into one folder per set with an `.m3u8` playlist.
+- **Beatport**: one exact link per track to add to your own playlists, or (experimental) a playlist built on a throwaway account.
+- **CSV / text**: a Soulseek CSV (`Artist,Title,Album,Length`, what sldl and similar tools read), a full CSV, and a plain list.
+
+Unknown tracks ("ID - ID") are shown but left out of exports.
+
+## What you need
+
+- Docker with Compose v2. Linux: Docker Engine. Mac or Windows: [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows uses its default WSL 2 backend). A NAS that runs Docker works too.
+- About 500 MB of disk for the images, plus room for music.
+- For Soulseek downloads: a VPN subscription that [gluetun supports](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). Proton VPN (paid plans) or Private Internet Access forward a port, which gets you noticeably more results.
+
+## Install
+
+1. Get the code and make your settings file:
+   ```sh
+   git clone https://github.com/Ohlmec/Trackhound.git
+   cd Trackhound
+   cp .env.example .env
+   ```
+   Windows (PowerShell): `copy .env.example .env`.
+2. Edit `.env`. At minimum set `TZ` and `MUSIC_DIR`. The file explains every line.
+3. Start it:
+   ```sh
+   docker compose up -d --build
+   ```
+4. Open `http://localhost:8090` (or `http://<that machine's IP>:8090` from another computer).
+
+To update later: `git pull && docker compose up -d --build`.
+
+### Platform notes
+
+**Linux.** Set `PUID` / `PGID` to the output of `id` (usually 1000/1000) so downloaded files belong to you.
+
+**Mac (Docker Desktop).** Paths in `.env` are normal Mac paths, e.g. `MUSIC_DIR=/Users/you/Music/Trackhound`. Docker Desktop shares `/Users` by default; folders elsewhere need adding under Settings > Resources > File sharing. Leave `PUID` / `PGID` as they are.
+
+**Windows (Docker Desktop).** Use forward slashes in `.env`: `MUSIC_DIR=C:/Users/you/Music/Trackhound`. Leave `PUID` / `PGID` as they are. Run the commands in PowerShell from the Trackhound folder. If Windows Firewall asks, allow Docker so other devices can open the page.
+
+**QNAP.** QTS uses port 8080, so keep `HOST_PORT=8090`. Use real paths (`/share/CACHEDEV1_DATA/...`; `/share/<name>` is a symlink). If you use SMB as admin, `PUID=0` / `PGID=100`; otherwise run `id <user>` over SSH. If gluetun can't find `/dev/net/tun`, turn on QVPN or run `modprobe tun`. You can also create the app from `docker-compose.yml` in Container Station.
+
+**Synology.** Use Container Manager > Project, pointed at the cloned folder. Paths are `/volume1/...`. Users start at uid 1026, group `users` is 100; check with `id` over SSH. gluetun needs the tun module: `sudo insmod /lib/modules/tun.ko` (add it to a boot-up task).
+
+**Unraid.** Use the Compose Manager plugin. Paths are `/mnt/user/...`; Unraid's usual owner is `PUID=99` / `PGID=100`.
+
+### Password
+
+The web UI has no login by default, which is fine on a home network. Set `UI_PASSWORD` in `.env` (any user name works) before you make the port reachable from anywhere else. Better still, reach it over a VPN like Tailscale instead of opening the port.
+
+## Sources
+
+**MixesDB (automatic).** The weekly scan uses MixesDB's public API: one request per watchlist entry plus one per 50 new pages, 5 seconds apart. Each watchlist entry has MixesDB categories: a DJ's name (several, comma-separated, for duos MixesDB files separately, like "Dimitri Vegas, Like Mike"), or MixesDB's closest genre. You can edit them on the Watchlist page. Names with accents are retried without them. MixesDB has no melodic techno category, so that genre only works through 1001Tracklists. MixesDB lags, so it keeps sets from the last 60 days and skips pages that don't have a tracklist yet.
+
+**1001Tracklists (Send to Trackhound button).** Open the **Send button** page and drag the button to your bookmarks bar. Then:
+
+- On a DJ or genre page, click it to add that page's recent sets. Their tracks show as "pending".
+- On a tracklist page, click it to save the set with all its tracks.
+
+Your browser does the reading, so 1001Tracklists just sees you browsing. The button sends to Trackhound's address, so it only works where your browser can reach it.
+
+**Beatport playlists.** The same button works on a Beatport playlist page, yours or anyone's. Let the tracks load, click it, and the playlist is saved as a set called "Beatport playlist - <name>" and queued for download. Long playlists: send each page; they add up.
+
+## First run
+
+1. Open **Watchlist**. It starts with four genres and the DJ Mag top 10 (or empty, with `SEED_WATCHLIST=0`). Remove what you don't want and add your own DJs and genres.
+2. Hit **Scan now** on the main page. A MixesDB scan takes a couple of minutes.
+3. Back on Watchlist, any entry showing **0 listed** probably has a different name on MixesDB. Fix it in that row's MixesDB box.
+
+After that it runs on its own every `SCAN_DAY` at `SCAN_HOUR`.
+
+## Soulseek downloads (optional)
+
+slskd (a headless Soulseek client) runs inside a gluetun VPN container, so all Soulseek traffic goes through the VPN. Trackhound itself stays on your normal connection. Both are in `docker-compose.yml` under the `soulseek` profile, so nothing changes until you turn them on.
+
+Setup, once:
+
+1. Fill in the VPN lines in `.env`. For Proton: account.proton.me > VPN > WireGuard, make a config with **NAT-PMP (Port Forwarding)** on, and copy its `PrivateKey` into `WIREGUARD_PRIVATE_KEY`. Other providers: see gluetun's page for yours. If it doesn't forward ports, set `VPN_PORT_FORWARDING=off` and `VPN_PORT_FORWARD_ONLY=off`. Downloads still work, you'll just reach fewer users.
+2. Fill in `GLUETUN_API_KEY` and `SLSKD_API_KEY` (`openssl rand -hex 24` for each, or any long random string), `SOULSEEK_USERNAME` / `SOULSEEK_PASSWORD` (make up new ones; Soulseek registers on first login), and `SLSKD_WEB_PASSWORD`.
+3. Start everything: `docker compose --profile soulseek up -d --build`. Add `COMPOSE_PROFILES=soulseek` to `.env` to make that the default.
+4. Check the VPN: `docker logs trackhound-gluetun` should show it connected (and a forwarded port, if your provider does that). The slskd UI is at `http://localhost:5030`.
+
+How it works:
+
+- Every 3 minutes Trackhound reads the VPN's forwarded port from gluetun and sets it as slskd's listen port, since the port changes now and then and slskd forgets it on restart.
+- **Download picks on Soulseek** (main page) or **Download on Soulseek** (a set page) queues the tracks. Each one is searched and the best file is picked: FLAC first, MP3 320 if there's no FLAC, anything lower skipped. Locked files, radio edits, the wrong remix and very short files are skipped too. Users with a free slot and a short queue come first.
+- The **Downloads** page shows progress. A failed transfer is retried from a different user. "Retry not found / failed" searches again later.
+- Finished files are filed into one folder per set: `MUSIC_DIR/complete/<DJ> - <Set>/NN Artist - Title (Mix).flac`, in set order. A track in more than one set is hard-linked into each folder, so it takes no extra space.
+- When the Beatport lookup is set up, a file more than 10 seconds off Beatport's length for that version is skipped, which catches edits that slip past the filename checks.
+
+**Sharing.** By default nothing is shared back (slskd shares an empty folder). Some users won't send files to people who share nothing, so you may see more failed transfers. Setting `SLSKD_SHARED_DIR=/music/complete` shares your downloads, which fixes that, but it means you're uploading copyrighted music, and uploading is what rights holders go after. The VPN hides your home IP either way. Your call.
+
+`SLSKD_REMOTE_CONFIGURATION=true` is set so Trackhound can change slskd's listen port. It also lets anyone with the slskd login or API key read slskd's settings, so don't expose port 5030 to the internet.
+
+**File ownership.** slskd runs as `PUID:PGID` with umask 002, and Trackhound gives every set folder and file it creates the same owner, folders 775 and files 664, so you can rename and delete them. On every start a one-time step also fixes anything already in `MUSIC_DIR`.
+
+## Clean tags
+
+As each file is filed, its tags are rewritten. Comments, URLs, uploader and ripper notes, other people's ReplayGain, lyrics and ID3v1 are removed. Artist, title (with the mix), label, genre, BPM, key, release and date come from the Beatport match, or from the tracklist if there's no match. Cover art is kept only if it's at least 500x500. MP3s get ID3v2.3, which rekordbox, Serato and Traktor all read. `CLEAN_TAGS=0` turns this off.
+
+## Your existing library (no double downloads)
+
+Set `LIBRARY_DIR_1` (and `_2`, `_3`) in `.env` to folders holding music you already own; they're mounted read-only. Every audio file is indexed (tags, or the file name when untagged) on first start, weekly, and via "Rescan library" on the Downloads page. `_Serato_` and hidden folders are skipped.
+
+Before a track is searched it's looked up there by title, artist, remixer and part number (and Beatport length, to tell an edit from the extended). If you own it as FLAC/WAV/AIFF or a real 320, it shows as **owned** and isn't downloaded. A 128k copy, a radio edit or a different remix doesn't count.
+
+## Fake-quality check
+
+Finished FLAC and MP3 320 files are decoded for a minute and their spectrum checked. Lossy encoders cut the top off with a brick wall (about 16 kHz for 128k, 19-20 kHz for 320k); real lossless runs to 21-22 kHz. A FLAC that stops below 19.5 kHz, or a "320" below 18.5 kHz, is marked **suspect** with its cutoff. The file is still filed, and Trackhound searches once more, skipping that user. A clearly better copy replaces it; otherwise the suspect one stays. Nothing is deleted for being suspect: some real masters (old disco, vinyl rips) are rolled off on purpose. `CHECK_QUALITY=0` turns it off.
+
+## Playlists for your DJ software
+
+Every set folder gets `<folder name>.m3u8` with its tracks in set order, using relative paths so it works from a network share too. Serato: drag it onto the crates panel. rekordbox, djay Pro, Traktor: import it as a playlist. It updates as more tracks land. Tags are written once, when a file is filed, so Trackhound never touches a file after your DJ software has stored cue points in it.
+
+## SoundCloud fallback
+
+Bootlegs, free remixes and promos often only exist on SoundCloud. Anything Soulseek marks "not found" is tried there once (yt-dlp, on your normal connection): the best-matching upload by title, artist/remixer and length, skipping previews, snippets, whole sets and the wrong remix. If the uploader allows downloads, you get the original file (often WAV/FLAC/MP3 320).
+
+`SOUNDCLOUD_STREAMS=1` also saves the stream (AAC ~160 or MP3 128) when there's no download. That's against SoundCloud's terms, so it's off by default. Stream files are flagged `[SC 160k]` in the file name, with a `LOW QUALITY` comment tag and a pill on the Downloads page. `SOUNDCLOUD=0` turns the fallback off. It works without Soulseek set up.
+
+## Beatport
+
+The **Beatport** page (from the main page for picks, or from a set page) gives a Beatport search link per track with no setup.
+
+**Experimental: throwaway account.** Put a **throwaway** Beatport login in `BEATPORT_USERNAME` / `BEATPORT_PASSWORD` (the username, not the email; an email gets a 403). Never use your main or Beatport Link account. This uses Beatport's unofficial v4 API, the one beatport.com itself uses. There's no public developer program, so it's a grey area under Beatport's terms and can break or get the account banned, which is why it's a throwaway. With it:
+
+- **Match on Beatport** looks every track up and lists the **exact track links** in set order, with buttons to copy them, open them, or save them as text. Open them signed in to your real account and add them to a playlist by hand.
+- **Also build throwaway playlist** creates a playlist on the throwaway account (Extended Mix preferred, then Original; radio edits and other remixes skipped).
+- Downloads use Beatport's track length to reject edits, and tags come from the match.
+
+Matches are cached and lookups are spaced a second apart. The login token is saved in `data/beatport_token.json`.
+
+## Settings (`.env`)
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `TZ` | UTC | Time zone for the schedule |
+| `HOST_PORT` | 8090 | Port for the web UI |
+| `UI_PASSWORD` | blank | Password for the web UI; blank = none |
+| `SEED_WATCHLIST` | 1 | Load the sample watchlist into a new database; 0 = start empty |
+| `SCAN_DAY` / `SCAN_HOUR` | mon / 6 | When the weekly scan runs |
+| `LOOKBACK_DAYS` | 7 | Days of sets shown on the main page |
+| `GENRE_CAP` | 15 | Default max new sets per genre entry per scan |
+| `MIXESDB_LOOKBACK_DAYS` | 60 | Keep MixesDB sets dated within this many days |
+| `MIXESDB_DELAY_SECONDS` | 5 | Gap between MixesDB API calls (their crawl-delay is 4) |
+| `MUSIC_DIR` | ./music | Folder for downloads |
+| `PUID` / `PGID` | 1000 / 1000 | Owner of downloaded files and set folders |
+| `CLEAN_TAGS` | 1 | Rewrite tags as files are filed |
+| `CHECK_QUALITY` | 1 | Fake-quality check |
+| `LIBRARY_DIR_1..3` | unset | Music you already own, mounted read-only |
+| `VPN_PROVIDER` / `VPN_TYPE` | protonvpn / wireguard | gluetun provider and protocol |
+| `WIREGUARD_PRIVATE_KEY` / `WIREGUARD_ADDRESSES` | blank | WireGuard config values |
+| `OPENVPN_USER` / `OPENVPN_PASSWORD` | blank | OpenVPN login, with `VPN_TYPE=openvpn` |
+| `VPN_COUNTRIES` | blank | VPN server countries; blank = any |
+| `VPN_PORT_FORWARDING` / `VPN_PORT_FORWARD_ONLY` | on / on | Turn both off for providers that don't forward ports |
+| `SLSKD_API_KEY` | blank | Turns on Soulseek downloads; shared with the slskd container |
+| `GLUETUN_API_KEY` | blank | Lets Trackhound read the forwarded port |
+| `SLSKD_SEARCH_GAP` | 3 | Seconds between Soulseek searches |
+| `SLSKD_SHARED_DIR` | empty folder | What's shared back to Soulseek |
+| `SOUNDCLOUD` / `SOUNDCLOUD_STREAMS` | 1 / 0 | SoundCloud fallback; streams off |
+| `BEATPORT_USERNAME` / `BEATPORT_PASSWORD` | blank | Throwaway Beatport login (experimental) |
+| `BEATPORT_CLIENT_ID` | blank | Override if the automatic lookup fails |
+
+## Development
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest
+DATA_DIR=./data uvicorn app.main:app --reload
+```
+
+1001Tracklists page parsing (for the Send button) lives in `app/parser.py`; `tests/fixtures` holds trimmed copies of the real pages it was written against (Dec 2026). If 1001Tracklists changes its markup, that's the file to fix.
