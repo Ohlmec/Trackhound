@@ -2,6 +2,29 @@
 
 Trackhound sniffs out the tracks from your DJ set tracklists, flags fake 320s and upscaled FLACs, skips what you already own, and builds playlists you can import into your DJ software.
 
+## Before you start
+
+**Everyone needs:**
+
+- [ ] **Access to this repo.** It's private, so ask the owner to add your GitHub account as a collaborator.
+- [ ] **Docker.** Mac or Windows: install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows uses WSL 2, and the installer sets it up). Linux: Docker Engine with the Compose plugin. A NAS: its Docker app (QNAP Container Station, Synology Container Manager, Unraid). Check with `docker compose version`.
+- [ ] **Git**, to download and update the code. Macs prompt you to install it the first time you run `git`. Windows: [Git for Windows](https://git-scm.com/download/win). Or use GitHub's Code > Download ZIP, but then updates are manual.
+- [ ] **A machine that stays on.** The weekly scan and the downloads run in the background, so a NAS or home server is ideal. A laptop works, but only while it's awake.
+- [ ] **A folder for downloads**, with room to grow (FLACs are 30 to 60 MB each).
+- [ ] **A browser with the bookmarks bar showing**, for the Send to Trackhound button.
+
+**Only for the features you want:**
+
+- [ ] **Soulseek downloads: a VPN.** Pick one [gluetun supports](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). Proton VPN (a paid plan) or Private Internet Access are best, because they forward a port and you'll find more tracks. Get the WireGuard private key from your provider's site (for Proton, make a WireGuard config with NAT-PMP port forwarding turned on). Skip this if you don't want Soulseek. Trackhound's Soulseek setup only runs behind a VPN.
+- [ ] **Soulseek downloads: a Soulseek user name and password.** There's no sign-up. Make up a unique user name and password, and the account is created the first time it connects.
+- [ ] **Beatport matching: a throwaway Beatport account.** Create a free account at beatport.com with a spare email. **Never use your main or Beatport Link account.** Write down its user name, because you log in with that, not the email. It's optional, but it makes downloads much more accurate: every track gets Beatport's exact version and length.
+- [ ] **Skipping what you already own: the path to your music library.** Trackhound only reads it, never writes.
+- [ ] **Long or private Spotify playlists: [Exportify](https://exportify.net)** to save them as a CSV. Public playlists up to 100 tracks need nothing.
+
+Nothing else needs an account: MixesDB, 1001Tracklists and SoundCloud all work without one.
+
+## What it does
+
 Once a week it checks MixesDB for new sets from the DJs and genres on your watchlist, saves the tracklists, and gives you a web page to pick sets from. Tracklists from 1001Tracklists and playlists from Beatport and Spotify come in through a **Send to Trackhound** bookmark you click in your own browser, or as a playlist CSV. Picked sets can go to:
 
 - **Soulseek** (optional): downloads through slskd behind a VPN, FLAC first, MP3 320 if there's no FLAC, filed into one folder per set with an `.m3u8` playlist.
@@ -9,12 +32,6 @@ Once a week it checks MixesDB for new sets from the DJs and genres on your watch
 - **CSV / text**: a Soulseek CSV (`Artist,Title,Album,Length`, what sldl and similar tools read), a full CSV, and a plain list.
 
 Unknown tracks ("ID - ID") are shown but left out of exports.
-
-## What you need
-
-- Docker with Compose v2. Linux: Docker Engine. Mac or Windows: [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows uses its default WSL 2 backend). A NAS that runs Docker works too.
-- About 500 MB of disk for the images, plus room for music.
-- For Soulseek downloads: a VPN subscription that [gluetun supports](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). Proton VPN (paid plans) or Private Internet Access forward a port, which gets you noticeably more results.
 
 ## Install
 
