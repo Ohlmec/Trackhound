@@ -1,3 +1,26 @@
+# Shared slskd settings for the two Soulseek setups below (with and without a VPN).
+x-slskd: &slskd
+  image: slskd/slskd:latest
+  user: "${PUID:-1000}:${PGID:-1000}"    # files it writes belong to you
+  restart: unless-stopped
+  environment: &slskd-env
+    TZ: ${TZ:-UTC}
+    SLSKD_UMASK: "002"                    # new files 664, folders 775
+    SLSKD_SLSK_USERNAME: ${SOULSEEK_USERNAME:-}
+    SLSKD_SLSK_PASSWORD: ${SOULSEEK_PASSWORD:-}
+    SLSKD_USERNAME: ${SLSKD_WEB_USERNAME:-slskd}
+    SLSKD_PASSWORD: ${SLSKD_WEB_PASSWORD:-}
+    SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+    SLSKD_DOWNLOADS_DIR: /music/complete
+    SLSKD_INCOMPLETE_DIR: /music/incomplete
+    # Needed for Trackhound's run-time listen-port update (PATCH /api/v0/options).
+    SLSKD_REMOTE_CONFIGURATION: "true"
+    # Shares an empty folder unless you set this (e.g. /music/complete). See the README.
+    SLSKD_SHARED_DIR: ${SLSKD_SHARED_DIR:-/app/empty-share}
+  volumes:
+    - ./slskd:/app                       # slskd config and state
+    - ${MUSIC_DIR:-./music}:/music       # downloads land in MUSIC_DIR/complete
+
 services:
   trackhound:
     # Prebuilt for Intel/AMD and ARM (Apple Silicon, Raspberry Pi, ARM NAS).
@@ -51,7 +74,7 @@ services:
   # and slskd folders to PUID:PGID with dirs 775 / files 664.
   music-dirs:
     image: busybox:1.37
-    profiles: ["soulseek"]
+    profiles: ["soulseek", "soulseek-novpn"]
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
@@ -68,31 +91,29 @@ services:
       - ./slskd:/app
 
   slskd:
-    image: slskd/slskd:latest
+    <<: *slskd
     container_name: trackhound-slskd
     profiles: ["soulseek"]
-    user: "${PUID:-1000}:${PGID:-1000}"
-    restart: unless-stopped
     network_mode: "service:gluetun"   # all Soulseek traffic goes through the VPN
     depends_on:
       gluetun:
         condition: service_started
       music-dirs:
         condition: service_completed_successfully
+
+  # --- Soulseek WITHOUT a VPN (not recommended; see the README). Instead of the
+  #     "soulseek" profile:  docker compose --profile soulseek-novpn up -d
+  #     and set SLSKD_URL=http://slskd-novpn:5030 in .env. Peers see your home IP.
+  slskd-novpn:
+    <<: *slskd
+    container_name: trackhound-slskd
+    profiles: ["soulseek-novpn"]
+    ports:
+      - "${SLSKD_HOST_PORT:-5030}:5030"                     # slskd web UI
+      - "${SLSKD_LISTEN_PORT:-50300}:${SLSKD_LISTEN_PORT:-50300}"   # forward this TCP port on your router
     environment:
-      - TZ=${TZ:-UTC}
-      - SLSKD_UMASK=002                   # new files 664, folders 775
-      - SLSKD_SLSK_USERNAME=${SOULSEEK_USERNAME:-}
-      - SLSKD_SLSK_PASSWORD=${SOULSEEK_PASSWORD:-}
-      - SLSKD_USERNAME=${SLSKD_WEB_USERNAME:-slskd}
-      - SLSKD_PASSWORD=${SLSKD_WEB_PASSWORD:-}
-      - SLSKD_API_KEY=${SLSKD_API_KEY:-}
-      - SLSKD_DOWNLOADS_DIR=/music/complete
-      - SLSKD_INCOMPLETE_DIR=/music/incomplete
-      # Needed for Trackhound's run-time listen-port update (PATCH /api/v0/options).
-      - SLSKD_REMOTE_CONFIGURATION=true
-      # Shares an empty folder unless you set this (e.g. /music/complete). See the README.
-      - SLSKD_SHARED_DIR=${SLSKD_SHARED_DIR:-/app/empty-share}
-    volumes:
-      - ./slskd:/app                       # slskd config and state
-      - ${MUSIC_DIR:-./music}:/music       # downloads land in MUSIC_DIR/complete
+      <<: *slskd-env
+      SLSKD_SLSK_LISTEN_PORT: ${SLSKD_LISTEN_PORT:-50300}
+    depends_on:
+      music-dirs:
+        condition: service_completed_successfully

@@ -15,7 +15,7 @@ Trackhound sniffs out the tracks from your DJ set tracklists, flags fake 320s an
 
 **Only for the features you want:**
 
-- [ ] **Soulseek downloads: a VPN.** Pick one [gluetun supports](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). Proton VPN (a paid plan) or Private Internet Access are best, because they forward a port and you'll find more tracks. Get the WireGuard private key from your provider's site (for Proton, make a WireGuard config with NAT-PMP port forwarding turned on). Skip this if you don't want Soulseek. Trackhound's Soulseek setup only runs behind a VPN.
+- [ ] **Soulseek downloads: a VPN.** Pick one [gluetun supports](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). Proton VPN (a paid plan) or Private Internet Access are best, because they forward a port and you'll find more tracks. Get the WireGuard private key from your provider's site (for Proton, make a WireGuard config with NAT-PMP port forwarding turned on). Skip this if you don't want Soulseek. There's also a [no-VPN setup](#without-a-vpn-not-recommended) that shows your home IP to other users.
 - [ ] **Soulseek downloads: a Soulseek user name and password.** There's no sign-up. Make up a unique user name and password, and the account is created the first time it connects.
 - [ ] **Beatport matching: a throwaway Beatport account.** Create a free account at beatport.com with a spare email. **Never use your main or Beatport Link account.** Write down its user name, because you log in with that, not the email. It's optional, but it makes downloads much more accurate: every track gets Beatport's exact version and length.
 - [ ] **Skipping what you already own: the path to your music library.** Trackhound only reads it, never writes.
@@ -120,6 +120,22 @@ How it works:
 - Finished files are filed into one folder per set: `MUSIC_DIR/complete/<DJ> - <Set>/NN Artist - Title (Mix).flac`, in set order. A track in more than one set is hard-linked into each folder, so it takes no extra space.
 - When the Beatport lookup is set up, a file more than 10 seconds off Beatport's length for that version is skipped, which catches edits that slip past the filename checks.
 
+### Without a VPN (not recommended)
+
+If you don't want to pay for a VPN, slskd can run on your normal connection instead:
+
+1. In `.env`: set `COMPOSE_PROFILES=soulseek-novpn` (instead of `soulseek`), uncomment `SLSKD_URL=http://slskd-novpn:5030`, and leave the VPN lines and `GLUETUN_API_KEY` blank. Still fill in `SLSKD_API_KEY`, the Soulseek login and `SLSKD_WEB_PASSWORD`.
+2. Start it: `docker compose up -d` (or `docker compose --profile soulseek-novpn up -d`).
+3. Optional, for more results: on your router, forward TCP port `SLSKD_LISTEN_PORT` (50300 by default) to the machine running Trackhound. Without it downloads still work; you just can't connect to other users who also have no open port.
+
+What you're accepting:
+
+- **Your home IP is visible** to everyone you download from or who browses you. Rights holders can and do log IPs on peer-to-peer networks. Soulseek gets far less of this than BitTorrent, but it isn't zero, and a notice would go to your ISP account.
+- **Keep sharing off** (`SLSKD_SHARED_DIR` blank). Uploading is what gets people notices; downloading-only on Soulseek rarely does.
+- A router port forward opens one port on your network to slskd. slskd is maintained and only speaks the Soulseek protocol on it, but it's still an open port. Skip step 3 if that bothers you.
+
+The VPN setup stays the recommended one; switching later is just swapping the profile back and filling in the VPN lines.
+
 **Sharing.** By default nothing is shared back (slskd shares an empty folder). Some users won't send files to people who share nothing, so you may see more failed transfers. Setting `SLSKD_SHARED_DIR=/music/complete` shares your downloads, which fixes that, but it means you're uploading copyrighted music, and uploading is what rights holders go after. The VPN hides your home IP either way. Your call.
 
 `SLSKD_REMOTE_CONFIGURATION=true` is set so Trackhound can change slskd's listen port. It also lets anyone with the slskd login or API key read slskd's settings, so don't expose port 5030 to the internet.
@@ -192,6 +208,8 @@ Matches are cached and lookups are spaced a second apart. The login token is sav
 | `SLSKD_API_KEY` | blank | Turns on Soulseek downloads; shared with the slskd container |
 | `GLUETUN_API_KEY` | blank | Lets Trackhound read the forwarded port |
 | `SLSKD_SEARCH_GAP` | 3 | Seconds between Soulseek searches |
+| `SLSKD_URL` | http://gluetun:5030 | Where Trackhound finds slskd; `http://slskd-novpn:5030` without a VPN |
+| `SLSKD_LISTEN_PORT` | 50300 | Soulseek listen port, no-VPN setup only (forward it on your router) |
 | `SLSKD_SHARED_DIR` | empty folder | What's shared back to Soulseek |
 | `SOUNDCLOUD` / `SOUNDCLOUD_STREAMS` | 1 / 0 | SoundCloud fallback; streams off |
 | `YOUTUBE` | 0 | YouTube Music as the last backup |
