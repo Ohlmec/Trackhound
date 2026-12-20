@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import beatport as bp
-from . import djnames, downloader, exports, importer, organizer, playlists, scanner
+from . import discovery, djnames, downloader, exports, importer, organizer, playlists, scanner
 from . import soundcloud as sc
 from . import youtube as yt
 from . import bpimport, library, spotify
@@ -44,6 +44,7 @@ templates.env.globals["downloads_enabled"] = settings.downloads_enabled
 
 
 def _scan_job() -> None:
+    discovery.refresh(db)
     result = scanner.run_scan(db, settings)
     log.info("Scan finished: %s", result)
 
@@ -184,6 +185,8 @@ async def lifespan(app: FastAPI):
     if settings.downloads_enabled:
         sched.add_job(_soulseek_tick, IntervalTrigger(minutes=3), id="soulseek",
                       max_instances=1, coalesce=True)
+    sched.add_job(discovery.refresh, IntervalTrigger(hours=6), args=[db], id="feed-scan",
+                  max_instances=1, coalesce=True)
     sched.start()
     app.state.scheduler = sched
     yield
@@ -542,3 +545,53 @@ def watch_mixesdb(watch_id: int, mixesdb: str = Form("")):
 def watch_remove(watch_id: int):
     db.remove_watch(watch_id)
     return RedirectResponse("/watchlist", status_code=303)
+
+
+@app.get("/discover")
+def inbox(request: Request):
+    return templates.TemplateResponse(request, "discover.html", {
+        "items": discovery.pending(db), "channels": db.meta("channels") or "",
+        "festivals": discovery.festival_list(db), "today": date.today().isoformat(),
+        "status": db.meta("feed_status"), "running": discovery.feed_lock.locked() or scanner.is_running(),
+    })
+
+
+@app.post("/discover/scan")
+def discover_now():
+    start_scan_thread()
+    return RedirectResponse("/discover", status_code=303)
+
+
+@app.post("/discover/dismiss")
+def dismiss_discovery(source_id: str = Form(...)):
+    with db.conn() as c:
+        c.execute("UPDATE discoveries SET dismissed=1 WHERE source_id=?", (source_id,))
+    return RedirectResponse("/discover", status_code=303)
+
+
+@app.post("/discover/channels")
+def discovery_channels(channels: str = Form("")):
+    values = list(dict.fromkeys(channels.split()))
+    if len(values) > 30 or any(not discovery.CHANNEL_ID.fullmatch(x) for x in values):
+        raise HTTPException(422, "Enter up to 30 YouTube channel IDs beginning with UC.")
+    db.set_meta("channels", "\n".join(values))
+    return RedirectResponse("/discover", status_code=303)
+
+
+@app.post("/discover/festival")
+def watch_festival(name: str = Form(...), day: str = Form(""), remove: bool = Form(False)):
+    name = " ".join(name.split())
+    if not discovery.words(name) or "|" in name or len(name) > 80:
+        raise HTTPException(422, "Enter a short festival name without a vertical bar.")
+    if day:
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise HTTPException(422, "Enter a valid start date.")
+    festivals = dict(discovery.festival_list(db))
+    if remove:
+        festivals.pop(name, None)
+    else:
+        festivals[name] = day
+    db.set_meta("festivals", "\n".join(f"{n}|{d}" for n, d in sorted(festivals.items(), key=lambda p: p[1])))
+    return RedirectResponse("/discover", status_code=303)
