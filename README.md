@@ -28,11 +28,14 @@ Unknown tracks ("ID - ID") are shown but left out of exports.
 2. Edit `.env`. At minimum set `TZ` and `MUSIC_DIR`. The file explains every line.
 3. Start it:
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
+   This pulls the prebuilt image (Intel/AMD or ARM, a few hundred MB). To build it yourself instead, add `--build`.
 4. Open `http://localhost:8090` (or `http://<that machine's IP>:8090` from another computer).
 
-To update later: `git pull && docker compose up -d --build`.
+To update later: `git pull && docker compose pull && docker compose up -d`.
+
+If the pull says "denied" or "unauthorized", the image isn't public yet: either use `docker compose up -d --build`, or sign in once with `docker login ghcr.io` (your GitHub user name, and a [personal access token](https://github.com/settings/tokens) with `read:packages` as the password).
 
 ### Platform notes
 
@@ -89,7 +92,7 @@ Setup, once:
 
 1. Fill in the VPN lines in `.env`. For Proton: account.proton.me > VPN > WireGuard, make a config with **NAT-PMP (Port Forwarding)** on, and copy its `PrivateKey` into `WIREGUARD_PRIVATE_KEY`. Other providers: see gluetun's page for yours. If it doesn't forward ports, set `VPN_PORT_FORWARDING=off` and `VPN_PORT_FORWARD_ONLY=off`. Downloads still work, you'll just reach fewer users.
 2. Fill in `GLUETUN_API_KEY` and `SLSKD_API_KEY` (`openssl rand -hex 24` for each, or any long random string), `SOULSEEK_USERNAME` / `SOULSEEK_PASSWORD` (make up new ones; Soulseek registers on first login), and `SLSKD_WEB_PASSWORD`.
-3. Start everything: `docker compose --profile soulseek up -d --build`. Add `COMPOSE_PROFILES=soulseek` to `.env` to make that the default.
+3. Start everything: `docker compose --profile soulseek up -d`. Add `COMPOSE_PROFILES=soulseek` to `.env` to make that the default.
 4. Check the VPN: `docker logs trackhound-gluetun` should show it connected (and a forwarded port, if your provider does that). The slskd UI is at `http://localhost:5030`.
 
 How it works:
