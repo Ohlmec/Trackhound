@@ -1,5 +1,9 @@
 services:
   trackhound:
+    # Prebuilt for Intel/AMD and ARM (Apple Silicon, Raspberry Pi, ARM NAS).
+    # `docker compose up -d` pulls it; `docker compose up -d --build` builds from
+    # this folder instead (after local code changes).
+    image: ghcr.io/ohlmec/trackhound:latest
     build: .
     container_name: trackhound
     restart: unless-stopped
