@@ -12,7 +12,7 @@ from pathlib import Path
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from fastapi import Body, FastAPI, Form, HTTPException, Request
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -20,7 +20,8 @@ from fastapi.templating import Jinja2Templates
 from . import beatport as bp
 from . import djnames, downloader, exports, importer, organizer, playlists, scanner
 from . import soundcloud as sc
-from . import bpimport, library
+from . import youtube as yt
+from . import bpimport, library, spotify
 from . import slskd as sk
 from .config import settings
 from .db import DB
@@ -92,6 +93,7 @@ def _download_job() -> None:
             length_for = lambda row: playlists.length_for(db, beatport_client(), row)  # noqa: E731
         downloader.run(db, slskd_client(), gap=settings.slskd_search_gap, length_for=length_for)
     _soundcloud_job()
+    _youtube_job()
 
 
 def _soundcloud_job() -> None:
@@ -108,8 +110,28 @@ def _soundcloud_job() -> None:
         log.warning("SoundCloud pass failed: %s", e)
 
 
+def _youtube_job() -> None:
+    """Very last resort, opt-in: YouTube Music, for whatever nothing else found."""
+    if not settings.youtube:
+        return
+    try:
+        n = yt.run(db, yt.YouTube(), settings.music_path, settings.soundcloud, gap=settings.soundcloud_gap,
+                   include_pending=not settings.soulseek_enabled and not settings.soundcloud)
+        if n:
+            log.info("Got %d tracks from YouTube Music", n)
+            _file_downloads()
+    except OSError as e:
+        log.warning("YouTube pass failed: %s", e)
+
+
+def _fallback_waiting(include_pending: bool = False) -> bool:
+    if settings.soundcloud and db.soundcloud_candidates(include_pending):
+        return True
+    return settings.youtube and bool(db.youtube_candidates(settings.soundcloud, include_pending))
+
+
 def start_download_thread() -> bool:
-    if not settings.downloads_enabled or downloader.is_running() or sc.is_running():
+    if not settings.downloads_enabled or downloader.is_running() or sc.is_running() or yt.is_running():
         return False
     threading.Thread(target=_download_job, name="downloads", daemon=True).start()
     return True
@@ -129,7 +151,7 @@ def _soulseek_tick() -> None:
     """Every few minutes: keep the listen port on the VPN's forwarded port, refresh transfers."""
     if not settings.soulseek_enabled:
         _file_downloads()
-        if db.soundcloud_candidates(include_pending=True):
+        if _fallback_waiting(include_pending=True):
             start_download_thread()
         return
     client = slskd_client()
@@ -144,7 +166,7 @@ def _soulseek_tick() -> None:
         log.warning("Transfer refresh failed: %s", e)
         return
     _file_downloads()
-    if db.downloads("pending") or (settings.soundcloud and db.soundcloud_candidates()):
+    if db.downloads("pending") or _fallback_waiting():
         start_download_thread()
 
 
@@ -346,7 +368,7 @@ def downloads_page(request: Request):
     return templates.TemplateResponse(request, "downloads.html", {
         "rows": db.downloads(), "counts": db.download_counts(), "enabled": settings.soulseek_enabled,
         "running": downloader.is_running() or sc.is_running(), "error": error,
-        "soundcloud": settings.soundcloud, "sc_streams": settings.soundcloud_streams,
+        "soundcloud": settings.soundcloud, "sc_streams": settings.soundcloud_streams, "youtube": settings.youtube,
         "library_count": db.library_count(), "library_scanned": db.meta("library_scanned_at"),
         "library_running": library.is_running(), "library_roots": len(_library_roots()),
     })
@@ -378,21 +400,83 @@ def watch_add(kind: str = Form(...), name: str = Form(""), slug: str = Form(""),
     return RedirectResponse("/watchlist", status_code=303)
 
 
+# Services the Send to Trackhound bookmark works on: key -> (name, what it reads, JS
+# test for the page's host, JS that builds the payload {url, html}).
+SEND_SERVICES = {
+    "1001tracklists": ("1001Tracklists", "tracklists, and DJ or genre pages (adds their recent sets)",
+                       "/(^|\\.)1001tracklists\\.com$/.test(h)",
+                       "d={url:location.href,html:document.documentElement.outerHTML}"),
+    "beatport": ("Beatport", "playlists (yours or anyone's)",
+                 "/(^|\\.)beatport\\.com$/.test(h)",
+                 "d={url:location.href,html:document.documentElement.outerHTML}"),
+    "spotify": ("Spotify", "public playlists and albums, first 100 tracks (no Spotify account needed)",
+                "h==='open.spotify.com'",
+                "{const m=location.pathname.match(/\\/(playlist|album)\\/([A-Za-z0-9]+)/);"
+                "if(!m){w.close();alert('Open a Spotify playlist or album first');return}"
+                "d={url:location.href,html:await (await fetch('/embed/'+m[1]+'/'+m[2])).text()}}"),
+}
+
+
+def send_services() -> list[str]:
+    saved = db.meta("send_services")
+    keys = saved.split(",") if saved is not None else list(SEND_SERVICES)
+    return [k for k in keys if k in SEND_SERVICES]
+
+
 @app.get("/send")
-def send_help(request: Request):
+def send_help(request: Request, saved: int = 0):
     base = str(request.base_url).rstrip("/")
-    return templates.TemplateResponse(request, "send.html", {"bookmarklet": _bookmarklet(base), "base": base})
+    chosen = send_services()
+    return templates.TemplateResponse(request, "send.html", {
+        "bookmarklet": _bookmarklet(base, chosen) if chosen else None, "base": base, "saved": saved,
+        "services": SEND_SERVICES, "chosen": chosen})
 
 
-def _bookmarklet(base: str) -> str:
+@app.post("/send/services")
+def send_services_save(services: list[str] = Form([])):
+    db.set_meta("send_services", ",".join(k for k in SEND_SERVICES if k in services))
+    return RedirectResponse("/send?saved=1", status_code=303)
+
+
+def _bookmarklet(base: str, services: list[str]) -> str:
+    names = " / ".join(SEND_SERVICES[k][0] for k in services)
+    branches = "else ".join(f"if({SEND_SERVICES[k][2]}){{{SEND_SERVICES[k][3]}}}" for k in services)
     js = (
-        "(()=>{if(!/(^|\\.)(1001tracklists|beatport)\\.com$/.test(location.hostname)){alert('Open a 1001Tracklists page or a Beatport playlist first');return}"
-        f"const w=window.open('{base}/receive','trackhound');"
-        "const d={url:location.href,html:document.documentElement.outerHTML};"
+        "(async()=>{const h=location.hostname;"
+        f"if(!({' || '.join(SEND_SERVICES[k][2] for k in services)})){{alert('Open a {names} page first');return}}"
+        # Open the window first: browsers block pop-ups opened after an await.
+        f"const w=window.open('{base}/receive','trackhound');let d;"
+        f"{branches}"
         "const f=e=>{if(e.source===w&&e.data==='ready'){w.postMessage(d,'*');removeEventListener('message',f)}};"
         "addEventListener('message',f)})()"
     )
     return "javascript:" + js
+
+
+@app.post("/import/csv")
+async def import_csv(file: UploadFile = File(...)):
+    data = await file.read(5_000_001)
+    if len(data) > 5_000_000:
+        raise HTTPException(400, "That CSV is over 5 MB.")
+    try:
+        result = spotify.import_csv(db, file.filename or "playlist.csv", data)
+    except spotify.SpotifyImportError as e:
+        raise HTTPException(422, str(e))
+    threading.Thread(target=_after_spotify_import, args=(result["set_id"],), name="sp-import", daemon=True).start()
+    return RedirectResponse(f"/set/{result['set_id']}", status_code=303)
+
+
+def _after_spotify_import(set_id: int) -> None:
+    """Beatport as the source of truth (exact names, mix, length), then queue the downloads."""
+    if settings.beatport_enabled:
+        try:
+            n = spotify.resolve(db, beatport_client(), set_id)
+            log.info("Spotify playlist: matched %d tracks on Beatport", n)
+        except Exception as e:  # a lookup failure shouldn't stop the downloads
+            log.warning("Spotify playlist Beatport lookup failed: %s", e)
+    if settings.downloads_enabled:
+        db.queue_downloads(_rows(set_id))
+        start_download_thread()
 
 
 def _after_beatport_import(set_id: int) -> None:
@@ -418,6 +502,16 @@ def import_page(payload: dict = Body(...)):
     url, html = payload.get("url", ""), payload.get("html", "")
     if not isinstance(url, str) or not isinstance(html, str) or len(html) > 10_000_000:
         raise HTTPException(400, "Bad payload")
+    if spotify.is_spotify(url):
+        try:
+            result = spotify.import_page(db, url, html)
+        except spotify.SpotifyImportError as e:
+            return JSONResponse({"error": str(e)}, 422)
+        result["downloading"] = settings.downloads_enabled
+        result["lookup"] = settings.beatport_enabled
+        threading.Thread(target=_after_spotify_import, args=(result["set_id"],),
+                         name="sp-import", daemon=True).start()
+        return result
     if bpimport.is_beatport(url):
         try:
             result = bpimport.import_page(db, url, html)

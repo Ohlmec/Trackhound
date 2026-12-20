@@ -175,7 +175,8 @@ class DB:
             c.execute("PRAGMA user_version = 1")
         dl_cols = {r["name"] for r in c.execute("PRAGMA table_info(downloads)")}
         for col, typ in (("source", "TEXT"), ("flag", "TEXT"), ("source_url", "TEXT"), ("sc_checked", "INTEGER"),
-                         ("quality", "TEXT"), ("cutoff_khz", "REAL"), ("quality_retry", "INTEGER")):
+                         ("quality", "TEXT"), ("cutoff_khz", "REAL"), ("quality_retry", "INTEGER"),
+                         ("yt_checked", "INTEGER")):
             if col not in dl_cols:
                 c.execute(f"ALTER TABLE downloads ADD COLUMN {col} {typ}")
         if c.execute("PRAGMA user_version").fetchone()[0] < 2:
@@ -369,7 +370,7 @@ class DB:
 
     def update_download(self, download_id: int, **fields) -> None:
         allowed = {"state", "username", "filename", "fmt", "size", "percent", "skip_users", "message",
-                   "source", "flag", "source_url", "sc_checked", "quality", "cutoff_khz", "quality_retry"}
+                   "source", "flag", "source_url", "sc_checked", "yt_checked", "quality", "cutoff_khz", "quality_retry"}
         fields = {k: v for k, v in fields.items() if k in allowed}
         if not fields:
             return
@@ -418,7 +419,7 @@ class DB:
     def retry_downloads(self, states: tuple[str, ...] = ("not_found", "failed", "error")) -> int:
         marks = ",".join("?" * len(states))
         with self.conn() as c:
-            return c.execute(f"UPDATE downloads SET state = 'pending', message = NULL, sc_checked = NULL, updated_at = ? "
+            return c.execute(f"UPDATE downloads SET state = 'pending', message = NULL, sc_checked = NULL, yt_checked = NULL, updated_at = ? "
                              f"WHERE state IN ({marks})", (now(), *states)).rowcount
 
     def soundcloud_candidates(self, include_pending: bool = False) -> list[sqlite3.Row]:
@@ -428,6 +429,15 @@ class DB:
         with self.conn() as c:
             return c.execute(f"SELECT * FROM downloads WHERE state IN ({marks}) AND sc_checked IS NULL "
                              "ORDER BY id", states).fetchall()
+
+    def youtube_candidates(self, soundcloud_on: bool, include_pending: bool = False) -> list[sqlite3.Row]:
+        """Rows nothing else found, after SoundCloud had its turn (when it's on)."""
+        states = ("not_found", "pending") if include_pending else ("not_found",)
+        marks = ",".join("?" * len(states))
+        after_sc = "AND sc_checked IS NOT NULL " if soundcloud_on else ""
+        with self.conn() as c:
+            return c.execute(f"SELECT * FROM downloads WHERE state IN ({marks}) AND yt_checked IS NULL "
+                             f"{after_sc}ORDER BY id", states).fetchall()
 
     def download_counts(self) -> dict[str, int]:
         with self.conn() as c:

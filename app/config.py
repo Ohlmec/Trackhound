@@ -55,6 +55,8 @@ class Settings:
     soundcloud: bool = os.environ.get("SOUNDCLOUD", "1") != "0"
     soundcloud_streams: bool = os.environ.get("SOUNDCLOUD_STREAMS", "0") == "1"
     soundcloud_gap: int = _int("SOUNDCLOUD_GAP", 5)
+    # YouTube Music as the last backup (lossy ~128k, flagged). Against YouTube's terms: off.
+    youtube: bool = os.environ.get("YOUTUBE", "0") == "1"
 
     # Beatport playlists: THROWAWAY account only, never your main/Link account.
     beatport_username: str = os.environ.get("BEATPORT_USERNAME", "")
@@ -81,7 +83,7 @@ class Settings:
 
     @property
     def downloads_enabled(self) -> bool:
-        return self.soulseek_enabled or self.soundcloud
+        return self.soulseek_enabled or self.soundcloud or self.youtube
 
     @property
     def db_path(self) -> Path:

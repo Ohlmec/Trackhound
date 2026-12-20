@@ -2,20 +2,46 @@
 {% block title %}Send button{% endblock %}
 {% block body %}
 <h1>Send pages to Trackhound</h1>
-<p>1001Tracklists blocks automated browsers, so Trackhound can't read it on its own. This button lets your normal browser do the reading: you look at a page, click the button, and Trackhound gets a copy.</p>
+<p>Some sites block automated browsers, and playlists often need no account to read in your own browser. This button lets your normal browser do the reading: you look at a page, click the button, and Trackhound gets a copy.</p>
 
-<h2>Set it up once</h2>
+<h2>1. Pick your services</h2>
+<form method="post" action="/send/services">
+  {% for key, svc in services.items() %}
+  <label class="check"><input type="checkbox" name="services" value="{{ key }}" {% if key in chosen %}checked{% endif %}> <strong>{{ svc[0] }}</strong> <span class="muted">{{ svc[1] }}</span></label><br>
+  {% endfor %}
+  <button class="btn">Save and rebuild the button</button>
+  {% if saved %}<span class="muted">Saved. Drag the new button below to your bookmarks bar, replacing the old one.</span>{% endif %}
+</form>
+
+<h2>2. Add the button</h2>
+{% if bookmarklet %}
 <ol>
-  <li>Show your bookmarks bar (Safari: View &gt; Show Favorites Bar. Chrome: Cmd+Shift+B).</li>
+  <li>Show your bookmarks bar (Safari: View &gt; Show Favorites Bar. Chrome or Edge: Ctrl/Cmd+Shift+B).</li>
   <li>Drag this button onto the bar: <a class="btn bookmarklet" href="{{ bookmarklet }}">Send to Trackhound</a></li>
 </ol>
+{% else %}
+<p class="banner">No services picked, so there's no button. Tick at least one above.</p>
+{% endif %}
 
-<h2>Use it</h2>
+<h2>3. Use it</h2>
 <ul>
-  <li><strong>On a DJ page or genre page</strong> (for example <span class="muted">1001tracklists.com/artist/anyma/tracklists.html</span>): click it to add that page's recent sets. Their tracks show as "pending".</li>
-  <li><strong>On a tracklist page</strong>: click it to save that set with all its tracks. Do this for the pending sets you care about.</li>
-  <li><strong>On a Beatport playlist</strong> (yours or anyone's, on beatport.com): click it once the tracks have loaded. The playlist is saved as a set and its tracks are queued for download, filed into a "Beatport playlist - Name" folder. Only the page you're looking at is read; your Beatport account isn't used. If the playlist has several pages, send each one; they add up.</li>
+  {% if '1001tracklists' in chosen %}
+  <li><strong>1001Tracklists, DJ or genre page</strong> (for example <span class="muted">1001tracklists.com/artist/anyma/tracklists.html</span>): click it to add that page's recent sets. Their tracks show as "pending".</li>
+  <li><strong>1001Tracklists, tracklist page</strong>: click it to save that set with all its tracks. Do this for the pending sets you care about.</li>
+  {% endif %}
+  {% if 'beatport' in chosen %}
+  <li><strong>Beatport playlist</strong> (yours or anyone's, on beatport.com): click it once the tracks have loaded. The playlist is saved as a set and its tracks are queued for download. Only the page you're looking at is read; your Beatport account isn't used. Long playlist? Send each page; they add up.</li>
+  {% endif %}
+  {% if 'spotify' in chosen %}
+  <li><strong>Spotify playlist or album</strong> (open.spotify.com in a browser, not the app): click it. The first 100 tracks are saved as a set and queued for download. For longer or private playlists, use a CSV (below).</li>
+  {% endif %}
 </ul>
-<p class="muted">Already have the button from before? Drag it again; the old one only knows 1001Tracklists.</p>
-<p class="muted">A small window opens and says what was saved; you can close it. If your browser blocks the popup, allow popups for 1001tracklists.com and beatport.com. The button sends to {{ base }}, so it only works where your browser can reach that address (usually your home network).</p>
+<p class="muted">A small window opens and says what was saved; you can close it. If your browser blocks the pop-up, allow pop-ups for those sites. The button sends to {{ base }}, so it only works where your browser can reach that address (usually your home network).</p>
+
+<h2>Playlist CSV</h2>
+<p>Export a Spotify playlist with <a href="https://exportify.net" target="_blank" rel="noopener">Exportify</a> (or any tool that writes a CSV with track name and artist columns) and upload it here. It's saved as a set named after the file and queued for download.{% if beatport_enabled %} Each track is matched on Beatport first, so Soulseek gets searched for the exact version.{% endif %}</p>
+<form method="post" action="/import/csv" enctype="multipart/form-data">
+  <input type="file" name="file" accept=".csv,text/csv" required>
+  <button class="btn">Upload</button>
+</form>
 {% endblock %}

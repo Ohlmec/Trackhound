@@ -2,7 +2,7 @@
 
 Trackhound sniffs out the tracks from your DJ set tracklists, flags fake 320s and upscaled FLACs, skips what you already own, and builds playlists you can import into your DJ software.
 
-Once a week it checks MixesDB for new sets from the DJs and genres on your watchlist, saves the tracklists, and gives you a web page to pick sets from. 1001Tracklists blocks automated browsers, so its sets come in through a **Send to Trackhound** bookmark you click in your own browser. Picked sets can go to:
+Once a week it checks MixesDB for new sets from the DJs and genres on your watchlist, saves the tracklists, and gives you a web page to pick sets from. Tracklists from 1001Tracklists and playlists from Beatport and Spotify come in through a **Send to Trackhound** bookmark you click in your own browser, or as a playlist CSV. Picked sets can go to:
 
 - **Soulseek** (optional): downloads through slskd behind a VPN, FLAC first, MP3 320 if there's no FLAC, filed into one folder per set with an `.m3u8` playlist.
 - **Beatport**: one exact link per track to add to your own playlists, or (experimental) a playlist built on a throwaway account.
@@ -63,7 +63,15 @@ The web UI has no login by default, which is fine on a home network. Set `UI_PAS
 
 Your browser does the reading, so 1001Tracklists just sees you browsing. The button sends to Trackhound's address, so it only works where your browser can reach it.
 
-**Beatport playlists.** The same button works on a Beatport playlist page, yours or anyone's. Let the tracks load, click it, and the playlist is saved as a set called "Beatport playlist - <name>" and queued for download. Long playlists: send each page; they add up.
+**Pick your services.** The **Send button** page has a checkbox per service (1001Tracklists, Beatport, Spotify). Tick the ones you use, save, and drag the rebuilt button to your bookmarks bar. Untick a service and the button ignores that site.
+
+**Beatport playlists.** The button works on a Beatport playlist page, yours or anyone's. Let the tracks load, click it, and the playlist is saved as a set called "Beatport playlist - <name>" and queued for download. Long playlists: send each page; they add up.
+
+**Spotify playlists and albums.** On open.spotify.com (in a browser, not the desktop app), click the button. It reads the playlist's public embed page in your browser, so no Spotify account, Premium or API key is needed. That embed lists the first 100 tracks. "Title - Extended Mix" style names are split into title and mix.
+
+**Playlist CSV.** For longer or private playlists, export a CSV with [Exportify](https://exportify.net) and upload it on the Send button page. Any CSV with track name and artist columns works (Trackhound's own Soulseek CSV too).
+
+**Beatport as the source of truth.** With the Beatport lookup set up (below), every Spotify or CSV track is matched on Beatport first and takes Beatport's artist, title, mix and length, as long as the length agrees with Spotify's (within 10 seconds). Soulseek then gets searched for that exact version, and files that are the wrong length get skipped. Tracks Beatport doesn't have keep Spotify's data.
 
 ## First run
 
@@ -122,6 +130,10 @@ Bootlegs, free remixes and promos often only exist on SoundCloud. Anything Souls
 
 `SOUNDCLOUD_STREAMS=1` also saves the stream (AAC ~160 or MP3 128) when there's no download. That's against SoundCloud's terms, so it's off by default. Stream files are flagged `[SC 160k]` in the file name, with a `LOW QUALITY` comment tag and a pill on the Downloads page. `SOUNDCLOUD=0` turns the fallback off. It works without Soulseek set up.
 
+## YouTube Music backup (off by default)
+
+`YOUTUBE=1` adds YouTube Music as the very last resort, after Soulseek and SoundCloud. It searches YouTube Music's song results (the official "Topic" uploads), matches title, artist/remixer and length like the SoundCloud fallback does, and saves the audio stream as is (AAC, about 128 kbps). These files are always flagged `[YT 128k]`, with a `LOW QUALITY` comment tag and a pill on the Downloads page, so you know to replace them. Saving YouTube audio is against YouTube's terms, which is why it's off. YouTube sometimes blocks yt-dlp as a bot; when that happens this pass finds nothing until yt-dlp is updated (rebuild the image).
+
 ## Beatport
 
 The **Beatport** page (from the main page for picks, or from a set page) gives a Beatport search link per track with no setup.
@@ -162,6 +174,7 @@ Matches are cached and lookups are spaced a second apart. The login token is sav
 | `SLSKD_SEARCH_GAP` | 3 | Seconds between Soulseek searches |
 | `SLSKD_SHARED_DIR` | empty folder | What's shared back to Soulseek |
 | `SOUNDCLOUD` / `SOUNDCLOUD_STREAMS` | 1 / 0 | SoundCloud fallback; streams off |
+| `YOUTUBE` | 0 | YouTube Music as the last backup |
 | `BEATPORT_USERNAME` / `BEATPORT_PASSWORD` | blank | Throwaway Beatport login (experimental) |
 | `BEATPORT_CLIENT_ID` | blank | Override if the automatic lookup fails |
 

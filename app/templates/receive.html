@@ -6,7 +6,7 @@
 <p id="status">Waiting for the page…</p>
 <p><a href="/">Open Trackhound</a></p>
 <script>
-const ORIGINS = ['https://www.1001tracklists.com', 'https://1001tracklists.com', 'https://www.beatport.com', 'https://beatport.com'];
+const ORIGINS = ['https://www.1001tracklists.com', 'https://1001tracklists.com', 'https://www.beatport.com', 'https://beatport.com', 'https://open.spotify.com'];
 const status = document.getElementById('status');
 let done = false;
 window.addEventListener('message', async (e) => {
@@ -18,6 +18,15 @@ window.addEventListener('message', async (e) => {
                                       body: JSON.stringify({url: e.data.url, html: e.data.html})});
     const j = await r.json();
     if (!r.ok) { status.textContent = j.error || ('Failed: HTTP ' + r.status); return; }
+    if (j.kind === 'spotify') {
+      status.innerHTML = '';
+      status.append(`Saved "${j.name}": ${j.added} new tracks, ${j.tracks} in all. `
+        + (j.downloading ? 'Downloads are queued' + (j.lookup ? ' after matching each track on Beatport' : '') + '. ' : '')
+        + (j.capped ? 'Spotify only shows the first 100 tracks this way; for the rest, upload an Exportify CSV on the Send button page. ' : ''));
+      const a = document.createElement('a'); a.href = '/set/' + j.set_id; a.textContent = 'Open it';
+      status.append(a);
+      return;
+    }
     if (j.kind === 'beatport') {
       status.innerHTML = '';
       status.append(`Saved "${j.name}": ${j.added} new tracks, ${j.tracks} in all. `
@@ -36,7 +45,7 @@ window.addEventListener('message', async (e) => {
   }
 });
 if (!window.opener) {
-  status.textContent = 'Open a 1001Tracklists page or a Beatport playlist and click the "Send to Trackhound" bookmark there.';
+  status.textContent = 'Open a tracklist or playlist page and click the "Send to Trackhound" bookmark there.';
 } else {
   const ping = () => { if (!done) { ORIGINS.forEach(o => { try { window.opener.postMessage('ready', o); } catch (_) {} }); setTimeout(ping, 500); } };
   ping();

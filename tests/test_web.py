@@ -89,7 +89,7 @@ def test_downloads_pages(tmp_path, monkeypatch):
         assert "Download picks" in c.get("/").text and "on Soulseek" not in c.get("/").text
         assert c.post("/downloads/queue", data={"set_id": set_id}, follow_redirects=False).status_code == 303
         page = c.get("/downloads").text
-        assert "isn't set up yet" not in page and "everything goes to SoundCloud" in page
+        assert "isn't set up yet" not in page and "everything goes to the fallbacks below" in page
     import time
     for _ in range(50):
         if calls:
@@ -177,3 +177,32 @@ def test_empty_watchlist(tmp_path, monkeypatch):
     main = _fresh_app(tmp_path, monkeypatch, SEED_WATCHLIST="0")
     assert main.db.watchlist() == []
     monkeypatch.delenv("SEED_WATCHLIST")
+
+
+def test_send_services_and_spotify(tmp_path, monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    main = _fresh_app(tmp_path, monkeypatch, SOUNDCLOUD="0")
+    monkeypatch.delenv("SLSKD_API_KEY", raising=False)
+    with TestClient(main.app) as c:
+        page = c.get("/send").text
+        assert "open.spotify.com" in page and "beatport" in page and "1001tracklists" in page
+        assert c.post("/send/services", data={"services": ["spotify"]}, follow_redirects=False).status_code == 303
+        page = c.get("/send?saved=1").text
+        assert "Open a Spotify page first" in page and "1001tracklists\\.com" not in page
+        c.post("/send/services", data={})
+        assert "No services picked" in c.get("/send").text
+
+        data = {"props": {"pageProps": {"state": {"data": {"entity": {"name": "Picks", "trackList": [
+            {"uri": "spotify:track:x1", "title": "Eternity - Extended Mix", "subtitle": "Anyma", "duration": 412000}]}}}}}}
+        html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script>'
+        r = c.post("/import", json={"url": "https://open.spotify.com/playlist/abc123", "html": html}).json()
+        assert r["kind"] == "spotify" and r["tracks"] == 1 and r["downloading"] is False
+        assert "Extended Mix" in c.get(f"/set/{r['set_id']}").text
+
+        csv = b"Track Name,Artist Name(s),Track Duration (ms)\nIvory,Folamour,400000\n"
+        res = c.post("/import/csv", files={"file": ("Mine.csv", csv, "text/csv")}, follow_redirects=False)
+        assert res.status_code == 303
+        assert "Spotify playlist - Mine" in c.get(res.headers["location"]).text
+        assert c.post("/import/csv", files={"file": ("x.csv", b"a,b\n1,2\n", "text/csv")}).status_code == 422
+    monkeypatch.delenv("SOUNDCLOUD")

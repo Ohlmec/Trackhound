@@ -202,7 +202,7 @@ def organize(db: DB, music_dir: Path, uid: int | None = None, gid: int | None = 
                 note += verdict.note + " · "
             db.update_download(row["id"], message=note + "In " + "; ".join(names))
         if (verdict and verdict.status == "suspect" and not row["quality_retry"]
-                and row["source"] != "soundcloud" and row["username"]):
+                and row["source"] not in ("soundcloud", "youtube") and row["username"]):
             # Keep the suspect file filed, and look for a better copy from someone else.
             skip = ",".join(filter(None, [row["skip_users"], row["username"]]))
             db.update_download(row["id"], state="pending", skip_users=skip, quality_retry=1, sc_checked=1,
