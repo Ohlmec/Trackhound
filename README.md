@@ -229,3 +229,5 @@ DATA_DIR=./data uvicorn app.main:app --reload
 ## Use responsibly
 
 Trackhound is a personal tool for finding the tracks in sets you like. Buy the music you play out, from Beatport, Bandcamp or the artist directly. The Soulseek, SoundCloud stream and YouTube features are off or opt-in because they can break those services' terms or copyright law where you live. Turning them on is your call and your responsibility.
+
+MIT licensed, see [LICENSE](LICENSE).
