@@ -51,7 +51,7 @@ Unknown tracks ("ID - ID") are shown but left out of exports.
 
 To update later: `git pull && docker compose pull && docker compose up -d`.
 
-If the pull says "denied" or "unauthorized", the image isn't public yet: either use `docker compose up -d --build`, or sign in once with `docker login ghcr.io` (your GitHub user name, and a [personal access token](https://github.com/settings/tokens) with `read:packages` as the password).
+If the pull says "denied" or "unauthorized", build it yourself instead: `docker compose up -d --build`.
 
 ### Platform notes
 
@@ -225,3 +225,9 @@ DATA_DIR=./data uvicorn app.main:app --reload
 ```
 
 1001Tracklists page parsing (for the Send button) lives in `app/parser.py`; `tests/fixtures` holds trimmed copies of the real pages it was written against (Dec 2026). If 1001Tracklists changes its markup, that's the file to fix.
+
+## Use responsibly
+
+Trackhound is a personal tool for finding the tracks in sets you like. Buy the music you play out, from Beatport, Bandcamp or the artist directly. The Soulseek, SoundCloud stream and YouTube features are off or opt-in because they can break those services' terms or copyright law where you live. Turning them on is your call and your responsibility.
+
+MIT licensed, see [LICENSE](LICENSE).
