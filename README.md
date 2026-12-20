@@ -231,3 +231,21 @@ DATA_DIR=./data uvicorn app.main:app --reload
 Trackhound is a personal tool for finding the tracks in sets you like. Buy the music you play out, from Beatport, Bandcamp or the artist directly. The Soulseek, SoundCloud stream and YouTube features are off or opt-in because they can break those services' terms or copyright law where you live. Turning them on is your call and your responsibility.
 
 MIT licensed, see [LICENSE](LICENSE).
+
+## New sets inbox
+
+Use **New sets → Check both sources** to look for recordings before tracklists exist.
+The weekly MixesDB scan revisits pending pages within the configured lookback.
+Every six hours, Trackhound reads the latest public YouTube feeds for Tomorrowland,
+Ultra, Cercle, Insomniac and any extra channel IDs you add. It matches titles against
+your enabled DJs and festival names locally. Dates on YouTube are upload dates.
+Festival start dates activate the name filter on that day. Calendar links are for
+manual research. No webhook, inbound port, media download or API key is required.
+
+Empty and ID-only discoveries stay separate. The first identified MixesDB entry
+or timestamped YouTube description line like 01:23 Artist - Title moves the set
+to **This week**. Rechecks use the source's ID; different uploads may appear
+separately. YouTube checks can only see entries still in the channel feed.
+For a manual match, open **Find on 1001Tracklists**, send the matching page
+with the bookmarklet, then dismiss the original discovery. Dismissal is permanent
+for that source ID. No music is queued by discovery.

@@ -10,6 +10,14 @@ from typing import Iterator
 from .parser import SetSummary, Track
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS discoveries (
+    source_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    source_date TEXT NOT NULL,
+    via TEXT NOT NULL,
+    dismissed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS watch (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('dj', 'genre')),
@@ -241,33 +249,41 @@ class DB:
 
     def add_set(self, s: SetSummary, found_via: str) -> int:
         with self.conn() as c:
-            cur = c.execute(
-                "INSERT INTO sets (tl_id, url, title, set_date, genres, tracks_ided, tracks_total, play_time, found_via, found_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tl_id) DO NOTHING",
-                (
-                    s.tl_id, s.url, s.title,
-                    s.set_date.isoformat() if s.set_date else None,
-                    ", ".join(s.genres), s.tracks_ided, s.tracks_total, s.play_time,
-                    found_via, now(),
-                ),
-            )
-            if cur.rowcount:
-                return cur.lastrowid
-            return c.execute("SELECT id FROM sets WHERE tl_id = ?", (s.tl_id,)).fetchone()["id"]
+            return self.insert_set(c, s, found_via)
+
+    @staticmethod
+    def insert_set(c, s, found_via):
+        cur = c.execute(
+            "INSERT INTO sets (tl_id, url, title, set_date, genres, tracks_ided, tracks_total, play_time, found_via, found_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tl_id) DO NOTHING",
+            (
+                s.tl_id, s.url, s.title,
+                s.set_date.isoformat() if s.set_date else None,
+                ", ".join(s.genres), s.tracks_ided, s.tracks_total, s.play_time,
+                found_via, now(),
+            ),
+        )
+        if cur.rowcount:
+            return cur.lastrowid
+        return c.execute("SELECT id FROM sets WHERE tl_id = ?", (s.tl_id,)).fetchone()["id"]
 
     def save_tracks(self, set_id: int, tracks: list[Track]) -> None:
         with self.conn() as c:
-            c.execute("DELETE FROM tracks WHERE set_id = ?", (set_id,))
-            c.executemany(
-                "INSERT INTO tracks (set_id, position, artist, title, mix, label, is_id, cue, track_url, genre, duration_s) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (set_id, t.position, t.artist, t.title, t.mix, t.label, int(t.is_id),
-                     t.cue, t.track_url, t.genre, t.duration_s)
-                    for t in tracks
-                ],
-            )
-            c.execute("UPDATE sets SET tracks_fetched_at = ? WHERE id = ?", (now(), set_id))
+            return self.replace_tracks(c, set_id, tracks)
+
+    @staticmethod
+    def replace_tracks(c, set_id, tracks):
+        c.execute("DELETE FROM tracks WHERE set_id = ?", (set_id,))
+        c.executemany(
+            "INSERT INTO tracks (set_id, position, artist, title, mix, label, is_id, cue, track_url, genre, duration_s) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (set_id, t.position, t.artist, t.title, t.mix, t.label, int(t.is_id),
+                 t.cue, t.track_url, t.genre, t.duration_s)
+                for t in tracks
+            ],
+        )
+        c.execute("UPDATE sets SET tracks_fetched_at = ? WHERE id = ?", (now(), set_id))
 
     def sets_missing_tracks(self) -> list[sqlite3.Row]:
         """1001Tracklists sets still waiting for their tracklist page."""

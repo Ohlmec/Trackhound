@@ -13,7 +13,7 @@ from typing import Callable
 
 from .config import Settings
 from .db import DB
-from . import mixesdb
+from . import discovery, mixesdb
 from .mixesdb import MixesDBClient, Page
 
 log = logging.getLogger(__name__)
@@ -54,17 +54,22 @@ def _scan_mixesdb(db: DB, client: MixesDBClient, settings: Settings) -> int:
             if not db.has_set(f"mixesdb:{p.page_id}") and p.title not in wanted:
                 wanted[p.title] = (p, w)
 
+    # Recheck pages even after they fall off the category's latest results.
+    active = {f"{w['kind']}:{w['name']}": w for w in db.watchlist(enabled_only=True) if w["mixesdb"]}
+    for item in discovery.pending(db, "mixesdb:"):
+        w = active.get(item["via"].removesuffix(" (MixesDB)"))
+        day = date.fromisoformat(item["source_date"])
+        if w and day >= cutoff:
+            title = f"{day} - {item['title']}"
+            wanted.setdefault(title, (Page(int(item["source_id"].split(":")[1]), title, day), w))
     new_sets = 0
     texts = client.wikitext(list(wanted)) if wanted else {}
     for title, (page, w) in wanted.items():
         text = texts.get(title, "")
         tracks = mixesdb.parse_tracklist(text)
-        if not tracks:
-            continue  # MixesDB often creates pages before anyone adds a tracklist
         hint = mixesdb.split_categories(w["mixesdb"])[0] if w["kind"] == "genre" else None
-        set_id = db.add_set(mixesdb.summary_for(page, text, hint), found_via=f"{w['kind']}:{w['name']} (MixesDB)")
-        db.save_tracks(set_id, tracks)
-        new_sets += 1
+        new_sets += discovery.record(db, mixesdb.summary_for(page, text, hint), tracks,
+                                     f"{w['kind']}:{w['name']} (MixesDB)")
     return new_sets
 
 

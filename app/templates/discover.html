@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}New sets · Trackhound{% endblock %}
+{% block body %}
+<h1>New sets</h1>
+<section class="bar">
+  <div>Waiting for a tracklist · {{ items|length }}<br>
+    <span class="muted">YouTube every 6 hours · MixesDB weekly</span>
+    {% if status %}<br>Last YouTube check · {{ status }}{% endif %}
+  </div>
+  <form action="/discover/scan" method="post">
+    <button class="btn primary" {% if running %}disabled{% endif %}>{{ 'Scanning…' if running else 'Check both sources' }}</button>
+    <a class="btn" href="/discover">Refresh</a>
+  </form>
+</section>
+<p>When a scan identifies a track, the set moves to <a href="/">This week</a>.
+  For a manual match, use the <a href="/send">Send button</a> on 1001Tracklists, then dismiss the recording here.</p>
+{% for item in items %}
+<section class="bar">
+  <div><a href="{{ item.url }}" target="_blank" rel="noreferrer"><strong>{{ item.title }}</strong></a><br>
+  <span class="muted">{{ 'YouTube upload' if item.source_id.startswith('youtube:') else 'MixesDB set' }} ·
+    {{ item.source_date }} · {{ item.via }}</span></div>
+  <div class="actions">
+    <a class="btn" rel="noreferrer" target="_blank" href="https://www.google.com/search?q={{ ('site:1001tracklists.com/tracklist/ ' ~ item.title)|urlencode }}">Find on 1001Tracklists</a>
+    <form method="post" action="/discover/dismiss"><button name="source_id" value="{{ item.source_id }}">Dismiss</button></form>
+  </div>
+</section>
+{% else %}
+<p class="muted">No recordings waiting. Check both sources or add more <a href="/watchlist">DJs</a>.</p>
+{% endfor %}
+<div class="cols">
+<section class="card">
+  <h2>Festival watchlist</h2>
+  <p>Include sets from other DJs when the upload title contains a watched festival.
+    Add a start date to wait until the event. <a target="_blank" rel="noreferrer" href="https://www.insomniac.com/events/">Insomniac calendar ↗</a> · <a target="_blank" rel="noreferrer" href="https://www.raveconnects.com/">Worldwide festivals ↗</a></p>
+  {% for name, day in festivals %}
+  <form method="post" action="/discover/festival" class="filters">
+    <input type="hidden" name="name" value="{{ name }}">{{ name }}
+    {{ 'Upcoming · ' ~ day if day > today else 'Watching' }}
+    <button name="remove" value="true">Remove</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="/discover/festival" class="actions">
+    <label>Festival<input name="name" required maxlength="80" placeholder="EDC Las Vegas"></label>
+    <label>Starts (optional)<input type="date" name="day"></label><button>Watch</button>
+  </form>
+</section>
+<section class="card">
+  <h2>YouTube sources</h2>
+  <p>Tomorrowland, Ultra, Cercle and Insomniac are included. Your DJ and festival names are matched locally.</p>
+  <form method="post" action="/discover/channels">
+    <label>Extra channel IDs, one per line (starts with UC)
+      <textarea rows="3" name="channels">{{ channels }}</textarea>
+    </label>
+    <button>Save channels</button>
+  </form>
+</section>
+</div>
+{% endblock %}
