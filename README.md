@@ -6,7 +6,6 @@ Trackhound sniffs out the tracks from your DJ set tracklists, flags fake 320s an
 
 **Everyone needs:**
 
-- [ ] **Access to this repo.** It's private, so ask the owner to add your GitHub account as a collaborator.
 - [ ] **Docker.** Mac or Windows: install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows uses WSL 2, and the installer sets it up). Linux: Docker Engine with the Compose plugin. A NAS: its Docker app (QNAP Container Station, Synology Container Manager, Unraid). Check with `docker compose version`.
 - [ ] **Git**, to download and update the code. Macs prompt you to install it the first time you run `git`. Windows: [Git for Windows](https://git-scm.com/download/win). Or use GitHub's Code > Download ZIP, but then updates are manual.
 - [ ] **A machine that stays on.** The weekly scan and the downloads run in the background, so a NAS or home server is ideal. A laptop works, but only while it's awake.
