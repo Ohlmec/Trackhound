@@ -18,7 +18,7 @@ header { position:sticky; top:0; z-index:5; display:flex; align-items:center; ga
   padding:0 28px; height:54px; background:rgba(15,17,20,.92); backdrop-filter:blur(6px);
   border-bottom:1px solid var(--line); }
 .brand { font-weight:700; letter-spacing:.2px; color:var(--text); text-decoration:none; display:flex; align-items:center; gap:8px; }
-.brand::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--accent); box-shadow:0 0 10px var(--accent); }
+.brand img { display:block; }
 nav { display:flex; gap:4px; }
 nav a { color:var(--muted); text-decoration:none; padding:6px 11px; border-radius:7px; }
 nav a:hover { color:var(--text); background:var(--panel); }

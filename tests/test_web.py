@@ -170,6 +170,11 @@ def test_ui_password(tmp_path, monkeypatch):
         assert c.get("/watchlist", auth=("anyone", "hunter2")).status_code == 200
         bad = {"Authorization": "Basic " + base64.b64encode(b"\xff\xfe").decode()}
         assert c.get("/watchlist", headers=bad).status_code == 401
+        # Icons load without the password, other static files don't.
+        assert c.get("/static/logo.svg").status_code == 200
+        assert c.get("/static/apple-touch-icon.png").status_code == 200
+        assert c.get("/static/style.css").status_code == 401
+        assert c.get("/favicon.ico", follow_redirects=False).headers["location"] == "/static/logo.svg"
     monkeypatch.delenv("UI_PASSWORD")
 
 

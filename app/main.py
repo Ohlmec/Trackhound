@@ -204,10 +204,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Trackhound", lifespan=lifespan)
 
 
+# Icons stay reachable without the password: phones fetch them without credentials,
+# and they are the same files as in the public repo.
+PUBLIC_PATHS = {"/favicon.ico", "/static/logo.svg", "/static/apple-touch-icon.png",
+                "/static/icon-192.png", "/static/icon-512.png", "/static/manifest.webmanifest"}
+
+
 @app.middleware("http")
 async def require_password(request: Request, call_next):
     """HTTP basic auth when UI_PASSWORD is set. Any user name works."""
-    if settings.ui_password and not _password_ok(request.headers.get("authorization", "")):
+    if settings.ui_password and request.url.path not in PUBLIC_PATHS and not _password_ok(request.headers.get("authorization", "")):
         return Response("Password required", status_code=401,
                         headers={"WWW-Authenticate": 'Basic realm="Trackhound", charset="UTF-8"'})
     return await call_next(request)
@@ -224,6 +230,11 @@ def _password_ok(header: str) -> bool:
     return hmac.compare_digest(password.encode(), settings.ui_password.encode())
 
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return RedirectResponse("/static/logo.svg", status_code=308)
 
 
 def _next_run() -> str:
