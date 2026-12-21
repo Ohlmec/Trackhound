@@ -28,19 +28,28 @@ def find_and_queue(client: sk.Slskd, row, sleep: Callable[[float], None] = time.
     'any' takes it, 'ask' holds it for your OK (state 'review'), 'strict' skips it."""
     skip = {u for u in (row["skip_users"] or "").split(",") if u}
     artist, title, mix = row["artist"], row["title"], row["mix"]
-    queries = [sk.query_for(artist, title, mix), sk.query_for(artist, title, mix, with_mix=False)]
-    tq = sk.title_query(title)
-    if tq:
-        queries.append(tq)
-    queries = list(dict.fromkeys(queries))
+    queries = list(dict.fromkeys([sk.query_for(artist, title, mix),
+                                  sk.query_for(artist, title, mix, with_mix=False)]))
     why: Counter = Counter()
     seen: list[tuple[str, list[dict]]] = []
-    for q in queries:
+
+    def attempt(q: str) -> sk.Candidate | None:
         responses = client.search(q, sleep=sleep)
         seen.append((q, responses))
-        best = sk.choose(responses, artist, title, mix, skip_users=skip, ref_length=ref_length, why=why)
+        return sk.choose(responses, artist, title, mix, skip_users=skip, ref_length=ref_length, why=why)
+
+    for q in queries:
+        best = attempt(q)
         if best:
             return enqueue(client, best, f"Found with \"{q}\"")
+    # Then the title alone. Short titles only when the artist searches got nothing back
+    # at all: the Soulseek server drops searches for some artist names (Swedish House Mafia).
+    tq = sk.title_query(title, short_ok=not any(r for _, r in seen))
+    if tq and tq not in queries:
+        queries.append(tq)
+        best = attempt(tq)
+        if best:
+            return enqueue(client, best, f"Found with \"{tq}\"")
     # Nothing matched exactly. Look for another version of the same track (the single
     # or radio edit when Beatport's ref is the extended mix). Remixes and wrong parts
     # are still refused. Reuses the results already fetched.

@@ -97,7 +97,7 @@ class Slskd(_Http):
         return responses
 
     def enqueue(self, username: str, filename: str, size: int) -> None:
-        self.call("POST", f"{self.API}/transfers/downloads/{urllib.parse.quote(username)}",
+        self.call("POST", f"{self.API}/transfers/downloads/{urllib.parse.quote(username, safe='')}",
                   [{"filename": filename, "size": size}])
 
     def downloads(self) -> dict[tuple[str, str], dict]:
@@ -213,10 +213,14 @@ def query_for(artist: str, title: str, mix: str | None, with_mix: bool = True) -
     return " ".join(dict.fromkeys(parts))
 
 
-def title_query(title: str) -> str | None:
+def title_query(title: str, short_ok: bool = False) -> str | None:
     """Last-try search on the title alone (artist folders and tags vary a lot).
-    Only for titles of two or more words; one word alone pulls in too much."""
+    Normally only for titles of two or more words, since one word alone pulls in too
+    much. short_ok lifts that when the artist searches got no results at all, which is
+    what the Soulseek server does for artist names it filters (Swedish House Mafia)."""
     words = list(dict.fromkeys(_title_words(strip_part(title))))
+    if short_ok:
+        return " ".join(words) if words and sum(map(len, words)) >= 3 else None
     return " ".join(words) if len(words) >= 2 and sum(map(len, words)) >= 8 else None
 
 
@@ -274,6 +278,11 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
     for r in responses:
         user = r.get("username", "")
         if not user or user in skip_users:
+            continue
+        if "/" in user:
+            # slskd's API takes the user name in the URL path, and ASP.NET doesn't decode
+            # %2F there, so a download from this peer can't be requested at all.
+            why["user name has a /"] += len(r.get("files") or [])
             continue
         for f in r.get("files", []) or []:
             if f.get("isLocked"):

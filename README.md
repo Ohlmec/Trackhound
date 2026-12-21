@@ -69,7 +69,9 @@ If the pull says "denied" or "unauthorized", build it yourself instead: `docker 
 
 ### Password
 
-The web UI has no login by default, which is fine on a home network. Set `UI_PASSWORD` in `.env` (any user name works) before you make the port reachable from anywhere else. Better still, reach it over a VPN like Tailscale instead of opening the port.
+The web UI has no login by default, which is fine on a home network. Set a password on the **Settings** page (or `UI_PASSWORD` in `.env`, which wins; any user name works) before you make the port reachable from anywhere else. Better still, reach it over a VPN like Tailscale instead of opening the port. Either way, buttons only work from Trackhound's own pages: a request that another website's page sends to it is refused, so a site you visit can't change anything.
+
+**Settings page.** Scan schedule, MixesDB lookback, the download options (other versions, fake-quality check, tag cleanup) and the SoundCloud/YouTube fallbacks can be changed in the web UI, no restart needed. `.env` holds the defaults; a change on the page overrides it (marked "changed", with a reset link) and is kept in the database. Keys, the VPN, folders, ports and file owner stay in `.env`, since Docker reads them before the app starts; the page lists them read-only.
 
 ## Sources
 

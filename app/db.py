@@ -137,6 +137,10 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS scan_runs (
     id INTEGER PRIMARY KEY,
     started_at TEXT NOT NULL,
@@ -504,6 +508,20 @@ class DB:
     def set_meta(self, key: str, value: str) -> None:
         with self.conn() as c:
             c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+    def app_settings(self) -> dict[str, str]:
+        """Settings-page overrides (raw text); anything missing falls back to .env."""
+        with self.conn() as c:
+            return {r[0]: r[1] for r in c.execute("SELECT key, value FROM app_settings")}
+
+    def save_app_settings(self, values: dict[str, str | None]) -> None:
+        """None removes an override (back to the .env value)."""
+        with self.conn() as c:
+            for k, v in values.items():
+                if v is None:
+                    c.execute("DELETE FROM app_settings WHERE key = ?", (k,))
+                else:
+                    c.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (k, v))
 
     def meta(self, key: str) -> str | None:
         with self.conn() as c:

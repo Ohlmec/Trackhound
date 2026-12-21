@@ -1,14 +1,13 @@
 """Web UI and scheduler. Run with: uvicorn app.main:app --host 0.0.0.0 --port 8080"""
 from __future__ import annotations
 
-import base64
-import hmac
 import json
 import logging
 import threading
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -22,9 +21,9 @@ from . import beatport as bp
 from . import discovery, djnames, downloader, exports, importer, organizer, playlists, scanner
 from . import soundcloud as sc
 from . import youtube as yt
-from . import bpimport, library, spotify
+from . import bpimport, library, security, spotify
 from . import slskd as sk
-from .config import settings
+from .config import EDITABLE, Field, parse, settings
 from .db import DB
 from .mixesdb import GENRE_MAP
 from .parser import ChallengeError
@@ -35,13 +34,20 @@ log = logging.getLogger("scanner")
 
 HERE = Path(__file__).parent
 db = DB(settings.db_path)
+settings.apply(db.app_settings())
 if settings.seed_watchlist:
     seed(db)
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["beatport_url"] = exports.beatport_search_url
-templates.env.globals["soulseek_enabled"] = settings.soulseek_enabled
-templates.env.globals["beatport_enabled"] = settings.beatport_enabled
-templates.env.globals["downloads_enabled"] = settings.downloads_enabled
+
+
+def _refresh_globals() -> None:
+    templates.env.globals["soulseek_enabled"] = settings.soulseek_enabled
+    templates.env.globals["beatport_enabled"] = settings.beatport_enabled
+    templates.env.globals["downloads_enabled"] = settings.downloads_enabled
+
+
+_refresh_globals()
 templates.env.globals["review_count"] = lambda: db.review_count()
 templates.env.globals["mmss"] = sk.mmss
 templates.env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
@@ -157,6 +163,8 @@ def _file_downloads() -> None:
 
 def _soulseek_tick() -> None:
     """Every few minutes: keep the listen port on the VPN's forwarded port, refresh transfers."""
+    if not settings.downloads_enabled:
+        return
     if not settings.soulseek_enabled:
         _file_downloads()
         if _fallback_waiting(include_pending=True):
@@ -178,21 +186,28 @@ def _soulseek_tick() -> None:
         start_download_thread()
 
 
+def _scan_trigger() -> CronTrigger:
+    return CronTrigger(day_of_week=settings.scan_day, hour=settings.scan_hour, timezone=settings.timezone)
+
+
+def _library_trigger() -> CronTrigger:
+    return CronTrigger(day_of_week=settings.scan_day, hour=max(0, settings.scan_hour - 1),
+                       timezone=settings.timezone)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     sched = BackgroundScheduler(timezone=settings.timezone)
-    sched.add_job(_scan_job, CronTrigger(day_of_week=settings.scan_day, hour=settings.scan_hour,
-                                         timezone=settings.timezone), id="weekly-scan",
-                  max_instances=1, coalesce=True)
+    sched.add_job(_scan_job, _scan_trigger(), id="weekly-scan", max_instances=1, coalesce=True)
     library.ensure_keys(db)
     if _library_roots():
-        sched.add_job(_library_job, CronTrigger(day_of_week=settings.scan_day, hour=max(0, settings.scan_hour - 1),
-                                                timezone=settings.timezone), id="library", max_instances=1)
+        sched.add_job(_library_job, _library_trigger(), id="library", max_instances=1)
         if not db.meta("library_scanned_at"):
             threading.Thread(target=_library_job, name="library", daemon=True).start()
-    if settings.downloads_enabled:
-        sched.add_job(_soulseek_tick, IntervalTrigger(minutes=3), id="soulseek",
-                      max_instances=1, coalesce=True)
+    # Always scheduled; it does nothing while downloads are off (they can be switched on
+    # from the Settings page without a restart).
+    sched.add_job(_soulseek_tick, IntervalTrigger(minutes=3), id="soulseek",
+                  max_instances=1, coalesce=True)
     sched.add_job(discovery.refresh, IntervalTrigger(hours=6), args=[db], id="feed-scan",
                   max_instances=1, coalesce=True)
     sched.start()
@@ -204,6 +219,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Trackhound", lifespan=lifespan)
 
 
+_passwords = security.PasswordCheck()
+
 # Icons stay reachable without the password: phones fetch them without credentials,
 # and they are the same files as in the public repo.
 PUBLIC_PATHS = {"/favicon.ico", "/static/logo.svg", "/static/apple-touch-icon.png",
@@ -211,23 +228,18 @@ PUBLIC_PATHS = {"/favicon.ico", "/static/logo.svg", "/static/apple-touch-icon.pn
 
 
 @app.middleware("http")
-async def require_password(request: Request, call_next):
-    """HTTP basic auth when UI_PASSWORD is set. Any user name works."""
-    if settings.ui_password and request.url.path not in PUBLIC_PATHS and not _password_ok(request.headers.get("authorization", "")):
+async def guard(request: Request, call_next):
+    """HTTP basic auth when a UI password is set (.env or Settings page; any user name),
+    and no state-changing requests from other sites' pages."""
+    stored = db.meta("ui_password_hash") or None
+    if request.url.path not in PUBLIC_PATHS and _passwords.required(settings.ui_password, stored) and \
+            not _passwords.ok(request.headers.get("authorization", ""), settings.ui_password, stored):
         return Response("Password required", status_code=401,
                         headers={"WWW-Authenticate": 'Basic realm="Trackhound", charset="UTF-8"'})
+    if security.cross_site(request.method, request.headers.get("host"),
+                           request.headers.get("origin"), request.headers.get("referer")):
+        return Response("Blocked: this request came from another site's page.", status_code=403)
     return await call_next(request)
-
-
-def _password_ok(header: str) -> bool:
-    scheme, _, value = header.partition(" ")
-    if scheme.lower() != "basic":
-        return False
-    try:
-        _user, _, password = base64.b64decode(value).decode("utf-8").partition(":")
-    except (ValueError, UnicodeDecodeError):
-        return False
-    return hmac.compare_digest(password.encode(), settings.ui_password.encode())
 
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
@@ -653,3 +665,94 @@ def watch_festival(name: str = Form(...), day: str = Form(""), remove: bool = Fo
         festivals[name] = day
     db.set_meta("festivals", "\n".join(f"{n}|{d}" for n, d in sorted(festivals.items(), key=lambda p: p[1])))
     return RedirectResponse("/discover", status_code=303)
+
+
+# --- settings ----------------------------------------------------------------------
+
+def _shown(f: Field, value) -> str:
+    if f.kind == "bool":
+        return "on" if value else "off"
+    return dict(f.choices).get(value, str(value)) if f.kind == "choice" else str(value)
+
+
+def _settings_rows() -> list[dict]:
+    rows = []
+    for f in EDITABLE:
+        default = getattr(settings.base, f.name)
+        rows.append({"f": f, "value": getattr(settings, f.name), "default": _shown(f, default),
+                     "changed": f.name in settings.overrides})
+    return rows
+
+
+def _env_only() -> list[tuple[str, str, str]]:
+    """(label, value, .env name) for what only .env/docker-compose can change."""
+    s = settings
+    yes = lambda v: "set" if v else "not set"  # noqa: E731
+    return [
+        ("Time zone", s.timezone, "TZ"),
+        ("Soulseek API key", yes(s.slskd_api_key), "SLSKD_API_KEY"),
+        ("slskd address", s.slskd_url, "SLSKD_URL"),
+        ("VPN port sync key", yes(s.gluetun_api_key), "GLUETUN_API_KEY"),
+        ("Beatport throwaway login", yes(s.beatport_enabled), "BEATPORT_USERNAME / _PASSWORD"),
+        ("Music folder (in the container)", str(s.music_path), "MUSIC_DIR + compose mount"),
+        ("Library folders", ", ".join(p.name for p in _library_roots()) or "none", "LIBRARY_DIR_1..3"),
+        ("File owner", f"{s.puid}:{s.pgid}", "PUID / PGID"),
+    ]
+
+
+@app.get("/settings")
+def settings_page(request: Request, saved: int = 0, error: str = ""):
+    groups: dict[str, list[dict]] = {}
+    for r in _settings_rows():
+        groups.setdefault(r["f"].group, []).append(r)
+    return templates.TemplateResponse(request, "settings.html", {
+        "groups": groups, "env_only": _env_only(), "saved": saved, "error": error,
+        "password_env": bool(settings.ui_password), "password_set": bool(db.meta("ui_password_hash")),
+    })
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form()
+    raw: dict[str, str | None] = {}
+    for f in EDITABLE:
+        if form.get(f"reset_{f.name}"):
+            raw[f.name] = None
+            continue
+        value = form.get(f.name)
+        if f.kind == "bool":
+            value = "1" if value else "0"
+        try:
+            parsed = parse(f, value)
+        except ValueError as e:
+            return RedirectResponse(f"/settings?error={quote(str(e))}", status_code=303)
+        # Only keep an override when it differs from .env, so .env changes still show through.
+        same = parsed == getattr(settings.base, f.name)
+        raw[f.name] = None if same else str(value)
+    old = (settings.scan_day, settings.scan_hour)
+    db.save_app_settings(raw)
+    settings.apply(db.app_settings())
+    _refresh_globals()
+    sched = getattr(app.state, "scheduler", None)
+    if sched and (settings.scan_day, settings.scan_hour) != old:
+        sched.reschedule_job("weekly-scan", trigger=_scan_trigger())
+        if sched.get_job("library"):
+            sched.reschedule_job("library", trigger=_library_trigger())
+    log.info("Settings saved: %s", {k: v for k, v in settings.overrides.items()})
+    return RedirectResponse("/settings?saved=1", status_code=303)
+
+
+@app.post("/settings/password")
+def settings_password(new: str = Form(""), confirm: str = Form(""), remove: str = Form("")):
+    if settings.ui_password:
+        return RedirectResponse("/settings?error=" + quote("The password is set in .env (UI_PASSWORD); change it there."),
+                                status_code=303)
+    if remove:
+        db.set_meta("ui_password_hash", "")
+        return RedirectResponse("/settings?saved=1", status_code=303)
+    if len(new) < 8:
+        return RedirectResponse("/settings?error=" + quote("Use at least 8 characters."), status_code=303)
+    if new != confirm:
+        return RedirectResponse("/settings?error=" + quote("The two passwords don't match."), status_code=303)
+    db.set_meta("ui_password_hash", security.hash_password(new))
+    return RedirectResponse("/settings?saved=1", status_code=303)

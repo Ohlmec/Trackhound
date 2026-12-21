@@ -225,3 +225,36 @@ def test_downloader_falls_back_to_title_only_search(tmp_path):
     downloader.run(db, S(), gap=0, sleep=lambda s: None)
     assert asked == ["swedish house mafia you worry child", "you worry child"]
     assert db.downloads()[0]["state"] == "queued"
+
+
+def test_short_title_searched_alone_when_artist_search_is_empty(tmp_path):
+    db = DB(tmp_path / "s.db")
+    db.queue_downloads([{"artist": "Swedish House Mafia & Niki & The Dove", "title": "Lioness", "mix": None,
+                         "is_id": 0, "set_title": "S"}])
+    asked = []
+
+    class S:
+        def search(self, q, sleep=None):
+            asked.append(q)
+            if q != "lioness":
+                return []  # the server filters the artist name
+            return [resp("u", [f("Music\\Swedish House Mafia\\Paradise Again\\Lioness.flac", length=230)])]
+
+        def enqueue(self, *a):
+            pass
+
+    downloader.run(db, S(), gap=0, sleep=lambda s: None)
+    assert asked == ["swedish house mafia lioness", "lioness"]
+    assert db.downloads()[0]["state"] == "queued"
+
+
+def test_short_title_not_searched_alone_when_artist_search_had_results():
+    assert sk.title_query("Lioness") is None
+    assert sk.title_query("Lioness", short_ok=True) == "lioness"
+    assert sk.title_query("Go Mad", short_ok=True) == "go mad"
+
+
+def test_peer_with_slash_in_name_is_skipped():
+    files = [f("Anyma - Eternity.flac")]
+    best = sk.choose([resp("dj/peace", files), resp("ok", files, free=False)], "Anyma", "Eternity", None)
+    assert best.username == "ok"
