@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+{% if saved %}<p class="banner ok">Saved. Changes apply from the next scan or download pass; no restart needed.</p>{% endif %}
+{% if error %}<p class="banner">{{ error }}</p>{% endif %}
+<p class="muted">Your <code>.env</code> file sets the defaults. A change here overrides it and is marked <span class="pill review">changed</span>; "reset" goes back to the <code>.env</code> value.</p>
+
+<form method="post" action="/settings">
+{% for group, rows in groups.items() %}
+<section class="card settings">
+  <h2>{{ group }}</h2>
+  {% for r in rows %}{% set f = r.f %}
+  <div class="setting">
+    <div class="what">
+      <label for="s-{{ f.name }}">{{ f.label }}</label>{% if r.changed %} <span class="pill review" title=".env value: {{ r.default }}">changed</span>{% endif %}
+      <div class="muted">{{ f.help }}{% if r.changed %} .env: {{ r.default }}.{% endif %}</div>
+    </div>
+    <div class="how">
+      {% if f.kind == 'bool' %}<label class="switch"><input type="checkbox" id="s-{{ f.name }}" name="{{ f.name }}" value="1" {% if r.value %}checked{% endif %}><span></span></label>
+      {% elif f.kind == 'int' %}<input type="number" id="s-{{ f.name }}" name="{{ f.name }}" value="{{ r.value }}" min="{{ f.lo }}" max="{{ f.hi }}" required>
+      {% else %}<select id="s-{{ f.name }}" name="{{ f.name }}">{% for v, label in f.choices %}<option value="{{ v }}" {% if v == r.value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>{% endif %}
+      {% if r.changed %}<button class="link" name="reset_{{ f.name }}" value="1" title="Back to the .env value">reset</button>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+<p><button class="primary">Save settings</button></p>
+</form>
+
+<section class="card settings">
+  <h2>Web UI password</h2>
+  {% if password_env %}
+  <p class="muted">Set in <code>.env</code> (<code>UI_PASSWORD</code>). Change or remove it there.</p>
+  {% else %}
+  <p class="muted">{% if password_set %}A password is set. Any user name works at the browser prompt.{% else %}No password: anyone on your network can use this page. Fine at home; set one before the port is reachable from anywhere else.{% endif %}
+  Requests from other websites' pages are always blocked, password or not.</p>
+  <form method="post" action="/settings/password" class="inline pw">
+    <input type="password" name="new" placeholder="New password" autocomplete="new-password" minlength="8">
+    <input type="password" name="confirm" placeholder="Again" autocomplete="new-password" minlength="8">
+    <button>{{ 'Change' if password_set else 'Set' }} password</button>
+    {% if password_set %}<button class="link" name="remove" value="1">remove password</button>{% endif %}
+  </form>
+  {% endif %}
+</section>
+
+<section class="card settings">
+  <h2>Set in .env only</h2>
+  <p class="muted">Docker reads these before the app starts (containers, mounts, keys shared with slskd). Edit <code>.env</code> on the host, then <code>docker compose up -d</code>.</p>
+  <table>
+    <tbody>
+    {% for label, value, env in env_only %}
+    <tr><td>{{ label }}</td><td>{{ value }}</td><td class="muted"><code>{{ env }}</code></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

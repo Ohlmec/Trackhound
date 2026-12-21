@@ -206,3 +206,65 @@ def test_send_services_and_spotify(tmp_path, monkeypatch):
         assert "Spotify playlist - Mine" in c.get(res.headers["location"]).text
         assert c.post("/import/csv", files={"file": ("x.csv", b"a,b\n1,2\n", "text/csv")}).status_code == 422
     monkeypatch.delenv("SOUNDCLOUD")
+
+
+def test_settings_page_overrides_env(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _fresh_app(tmp_path, monkeypatch, YOUTUBE="0", SCAN_HOUR="6")
+    with TestClient(main.app) as c:
+        page = c.get("/settings").text
+        assert "YouTube Music" in page and "Set in .env only" in page and "SLSKD_API_KEY" in page
+        form = {"scan_day": "tue", "scan_hour": "9", "lookback_days": "7", "genre_cap": "15",
+                "mixesdb_lookback_days": "60", "mixesdb_delay_seconds": "5", "versions": "ask",
+                "check_quality": "1", "clean_tags": "1", "slskd_search_gap": "3", "soundcloud": "1",
+                "youtube": "1", "soundcloud_gap": "5"}
+        r = c.post("/settings", data=form, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/settings?saved=1"
+        assert main.settings.youtube is True and main.settings.scan_hour == 9
+        assert main.settings.soundcloud_streams is False  # unchecked box = off
+        assert main.settings.base.youtube is False         # .env default untouched
+        assert main.db.app_settings() == {"scan_day": "tue", "scan_hour": "9", "youtube": "1"}  # only what differs
+        job = c.app.state.scheduler.get_job("weekly-scan")
+        assert "hour='9'" in str(job.trigger) and "day_of_week='tue'" in str(job.trigger)
+        assert "changed" in c.get("/settings").text
+        # reset goes back to .env; bad values are refused
+        c.post("/settings", data={**form, "reset_youtube": "1"})
+        assert main.settings.youtube is False and "youtube" not in main.db.app_settings()
+        r = c.post("/settings", data={**form, "scan_hour": "99"}, follow_redirects=False)
+        assert "error=" in r.headers["location"] and main.settings.scan_hour == 9
+    # Overrides survive a restart.
+    main = _fresh_app(tmp_path, monkeypatch, YOUTUBE="0", SCAN_HOUR="6")
+    assert main.settings.scan_hour == 9 and main.settings.scan_day == "tue"
+    monkeypatch.delenv("YOUTUBE")
+    monkeypatch.delenv("SCAN_HOUR")
+
+
+def test_cross_site_posts_blocked(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _fresh_app(tmp_path, monkeypatch)
+    with TestClient(main.app) as c:
+        evil = {"Origin": "https://evil.example"}
+        assert c.post("/downloads/retry", headers=evil, follow_redirects=False).status_code == 403
+        assert c.post("/downloads/retry", headers={"Referer": "https://evil.example/x"},
+                      follow_redirects=False).status_code == 403
+        assert c.post("/downloads/retry", headers={"Origin": "null"}, follow_redirects=False).status_code == 403
+        assert c.post("/downloads/retry", headers={"Origin": "http://testserver"},
+                      follow_redirects=False).status_code == 303
+        assert c.post("/downloads/retry", follow_redirects=False).status_code == 303  # curl-style
+        assert c.get("/watchlist", headers=evil).status_code == 200  # plain page loads are fine
+
+
+def test_password_set_on_settings_page(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    main = _fresh_app(tmp_path, monkeypatch)
+    with TestClient(main.app) as c:
+        r = c.post("/settings/password", data={"new": "short", "confirm": "short"}, follow_redirects=False)
+        assert "error=" in r.headers["location"]
+        c.post("/settings/password", data={"new": "correct horse", "confirm": "correct horse"})
+        assert c.get("/watchlist").status_code == 401
+        assert c.get("/watchlist", auth=("x", "nope nope")).status_code == 401
+        assert c.get("/watchlist", auth=("x", "correct horse")).status_code == 200
+        assert c.get("/watchlist", auth=("x", "correct horse")).status_code == 200  # cached path
+        c.post("/settings/password", data={"remove": "1"}, auth=("x", "correct horse"))
+        assert c.get("/watchlist").status_code == 200
+        assert main.db.meta("ui_password_hash") == ""
