@@ -176,7 +176,7 @@ def test_length_lookup_used_when_not_cached(tmp_path):
         def enqueue(self, *a):
             seen.append(a)
 
-    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 412, any_version=False)
+    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 412, versions="strict")
     assert not seen and db.downloads()[0]["state"] == "not_found"  # 300 s file is an edit
     assert "length differs from Beatport" in db.downloads()[0]["message"]
 
@@ -200,10 +200,64 @@ def test_other_version_taken_when_nothing_matches_length(tmp_path):
         def enqueue(self, *a):
             seen.append(a)
 
-    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 403)
+    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 403, versions="any")
     row = db.downloads()[0]
     assert row["state"] == "queued" and seen[0][1].endswith("Child.flac")
     assert "other version, 3:33 vs Beatport 6:43" in row["message"]
+
+
+def test_other_version_held_for_review_then_approved(tmp_path, monkeypatch):
+    import json
+    db = DB(tmp_path / "s.db")
+    db.queue_downloads([{"artist": "Swedish House Mafia", "title": "Don't You Worry Child",
+                         "mix": None, "is_id": 0, "set_title": "S"}])
+    seen = []
+
+    class S:
+        def search(self, q, sleep=None):
+            return [{"username": "u", "hasFreeUploadSlot": True, "files": [
+                {"filename": "SHM\\Swedish House Mafia - Don't You Worry Child.flac",
+                 "size": 30_000_000, "extension": "flac", "length": 213}]}]
+
+        def enqueue(self, *a):
+            seen.append(a)
+
+    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 403)  # default: ask
+    row = db.downloads()[0]
+    assert not seen and row["state"] == "review" and "Needs your OK" in row["message"]
+    offer = json.loads(row["offer"])
+    assert (offer["source"], offer["username"], offer["length"], offer["ref"]) == ("soulseek", "u", 213, 403)
+    assert db.review_count() == 1
+
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "slskd_client", lambda: S())
+    monkeypatch.setattr(main, "start_download_thread", lambda: False)
+    page = TestClient(main.app).get("/downloads")
+    assert "Needs your OK" in page.text and "3:33" in page.text and "6:43" in page.text
+    TestClient(main.app).post("/downloads/review", data={"one": f"approve:{row['id']}"})
+    row = db.downloads()[0]
+    assert row["state"] == "queued" and row["version_ok"] == 1 and seen
+    # Once OK'd, a re-search (peer gone) takes the other version without asking again.
+    db.update_download(row["id"], state="pending")
+    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 403)
+    assert db.downloads()[0]["state"] == "queued"
+
+
+def test_other_version_rejected_goes_to_fallbacks(tmp_path, monkeypatch):
+    db = DB(tmp_path / "s.db")
+    db.queue_downloads([{"artist": "A", "title": "Song Name", "mix": None, "is_id": 0, "set_title": "S"}])
+    rid = db.downloads()[0]["id"]
+    db.update_download(rid, state="review", offer='{"source": "soulseek", "username": "u", "filename": "x", "size": 1}')
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main, "db", db)
+    monkeypatch.setattr(main, "start_download_thread", lambda: False)
+    TestClient(main.app).post("/downloads/review", data={"action": "reject", "ids": [str(rid)]})
+    row = db.downloads()[0]
+    assert (row["state"], row["version_ok"], row["offer"]) == ("not_found", 0, None)
+    assert row["id"] in [r["id"] for r in db.soundcloud_candidates()]
 
 
 def test_match_only_and_links(tmp_path):

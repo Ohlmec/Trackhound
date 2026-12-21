@@ -330,6 +330,19 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
     return best
 
 
+def versions_for(row, default: str) -> str:
+    """'any', 'strict' or 'ask' for one download row: your call on that row wins."""
+    try:
+        ok = row["version_ok"]
+    except (KeyError, IndexError):
+        ok = None
+    return {1: "any", 0: "strict"}.get(ok, default)
+
+
+def mmss(s: int | None) -> str:
+    return f"{s // 60}:{s % 60:02d}" if s else "?"
+
+
 def explain(why: Counter, top: int = 3) -> str:
     """'48 files: 30 not FLAC/MP3 320, 12 title differs' style summary, or ''."""
     total = sum(why.values())

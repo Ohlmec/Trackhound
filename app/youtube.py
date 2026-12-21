@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import quote_plus
 
+from . import slskd as sk
 from . import soundcloud as sc
 from .db import DB
 
@@ -98,15 +99,17 @@ def describe(path: Path, info: dict) -> tuple[str, str, str]:
 
 
 def fetch(client: YouTube, artist: str, title: str, mix: str | None, dest: Path,
-          ref_length: int | None = None, any_version: bool = True) -> Result | str:
+          ref_length: int | None = None, versions: str = "ask") -> Result | sc.Offer | str:
     q = sc.query_for(artist, title, mix)
-    ranked = sc.rank_any(client.search(q), artist, title, mix, ref_length, any_version, ranker=rank)
+    ranked, other = sc.rank_versions(client.search(q), artist, title, mix, ref_length, versions, ranker=rank)
     if not ranked:
         return f"No YouTube Music match for \"{q}\""
     e = ranked[0]
     url = e.get("url") or e.get("webpage_url")
     if e.get("id") and not (url or "").startswith("http"):
         url = f"https://music.youtube.com/watch?v={e['id']}"
+    if other and versions == "ask":
+        return sc.Offer("youtube", url or "", e.get("title") or "", e.get("duration"), ref_length)
     info = client.download(url, dest)
     req = (info.get("requested_downloads") or [{}])[0]
     path = Path(req.get("filepath") or info.get("filepath") or "")
@@ -118,7 +121,7 @@ def fetch(client: YouTube, artist: str, title: str, mix: str | None, dest: Path,
 
 def run(db: DB, client: YouTube, music_dir: Path, soundcloud_on: bool, gap: int = 5,
         sleep: Callable[[float], None] = time.sleep, include_pending: bool = False,
-        any_version: bool = True) -> int:
+        versions: str = "ask") -> int:
     """Try YouTube Music for every row nothing else found. Returns how many were downloaded."""
     if not _lock.acquire(blocking=False):
         return 0
@@ -129,7 +132,8 @@ def run(db: DB, client: YouTube, music_dir: Path, soundcloud_on: bool, gap: int 
             bp = db.beatport_match(row["track_key"])
             ref = bp["length_s"] if bp and bp["bp_id"] else None
             try:
-                res = fetch(client, row["artist"], row["title"], row["mix"], dest, ref, any_version=any_version)
+                res = fetch(client, row["artist"], row["title"], row["mix"], dest, ref,
+                            versions=sk.versions_for(row, versions))
             except YouTubeError as e:
                 log.warning("YouTube failed on %s - %s: %s", row["artist"], row["title"], e)
                 db.update_download(row["id"], yt_checked=1, state="not_found",
@@ -143,6 +147,9 @@ def run(db: DB, client: YouTube, music_dir: Path, soundcloud_on: bool, gap: int 
                                    source="youtube", flag=res.flag, source_url=res.url,
                                    yt_checked=1, message=res.note)
                 got += 1
+            elif isinstance(res, sc.Offer):
+                db.update_download(row["id"], state="review", yt_checked=1, offer=res.as_json(),
+                                   message=res.message("YouTube Music"))
             else:
                 prev = row["message"] + " · " if row["message"] and row["state"] == "not_found" else ""
                 db.update_download(row["id"], state="not_found", yt_checked=1, message=prev + res)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hmac
+import json
 import logging
 import threading
 from contextlib import asynccontextmanager
@@ -41,6 +42,9 @@ templates.env.globals["beatport_url"] = exports.beatport_search_url
 templates.env.globals["soulseek_enabled"] = settings.soulseek_enabled
 templates.env.globals["beatport_enabled"] = settings.beatport_enabled
 templates.env.globals["downloads_enabled"] = settings.downloads_enabled
+templates.env.globals["review_count"] = lambda: db.review_count()
+templates.env.globals["mmss"] = sk.mmss
+templates.env.filters["fromjson"] = lambda s: json.loads(s) if s else {}
 
 
 def _scan_job() -> None:
@@ -93,7 +97,7 @@ def _download_job() -> None:
         if settings.beatport_enabled:
             length_for = lambda row: playlists.length_for(db, beatport_client(), row)  # noqa: E731
         downloader.run(db, slskd_client(), gap=settings.slskd_search_gap, length_for=length_for,
-                       any_version=settings.any_version)
+                       versions=settings.versions)
     _soundcloud_job()
     _youtube_job()
 
@@ -105,7 +109,7 @@ def _soundcloud_job() -> None:
     try:
         n = sc.run(db, sc.SoundCloud(streams=settings.soundcloud_streams), settings.music_path,
                    gap=settings.soundcloud_gap, include_pending=not settings.soulseek_enabled,
-                   any_version=settings.any_version)
+                   versions=settings.versions)
         if n:
             log.info("Got %d tracks from SoundCloud", n)
             _file_downloads()
@@ -120,7 +124,7 @@ def _youtube_job() -> None:
     try:
         n = yt.run(db, yt.YouTube(), settings.music_path, settings.soundcloud, gap=settings.soundcloud_gap,
                    include_pending=not settings.soulseek_enabled and not settings.soundcloud,
-                   any_version=settings.any_version)
+                   versions=settings.versions)
         if n:
             log.info("Got %d tracks from YouTube Music", n)
             _file_downloads()
@@ -360,6 +364,45 @@ def downloads_retry():
 def library_scan():
     if not library.is_running():
         threading.Thread(target=_library_job, name="library", daemon=True).start()
+    return RedirectResponse("/downloads", status_code=303)
+
+
+@app.post("/downloads/review")
+def downloads_review(action: str = Form("approve"), ids: list[int] = Form([]), one: str = Form("")):
+    """Your call on 'another version' offers: approve takes it, reject keeps searching for
+    the exact version (SoundCloud/YouTube still get their turn)."""
+    if one:
+        action, _, rid = one.partition(":")
+        ids = [int(rid)]
+    client = None
+    for rid in ids:
+        row = db.download(rid)
+        if not row or row["state"] != "review":
+            continue
+        offer = json.loads(row["offer"] or "{}")
+        if action == "reject":
+            db.update_download(rid, state="not_found", version_ok=0, offer=None,
+                               message=f"Other version turned down ({offer.get('source', '?')})")
+            continue
+        src = offer.get("source")
+        if src == "soulseek":
+            try:
+                client = client or slskd_client()
+                client.enqueue(offer["username"], offer["filename"], offer["size"])
+                db.update_download(rid, state="queued", version_ok=1, offer=None, percent=0,
+                                   username=offer["username"], filename=offer["filename"],
+                                   fmt=offer.get("fmt"), size=offer["size"], message="Other version, OK'd by you")
+            except (sk.SoulseekError, KeyError) as e:
+                # The peer may be gone. Search again, this time taking another version.
+                db.update_download(rid, state="pending", version_ok=1, offer=None,
+                                   message=f"OK'd; offer gone ({e}), searching again")
+        elif src == "soundcloud":
+            db.update_download(rid, state="not_found", version_ok=1, offer=None, sc_checked=None,
+                               message="Other version OK'd, fetching from SoundCloud")
+        else:
+            db.update_download(rid, state="not_found", version_ok=1, offer=None, yt_checked=None,
+                               message="Other version OK'd, fetching from YouTube Music")
+    start_download_thread()
     return RedirectResponse("/downloads", status_code=303)
 
 

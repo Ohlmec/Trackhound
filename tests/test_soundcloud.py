@@ -166,5 +166,20 @@ def test_query_keeps_apostrophe_and_any_version():
         "Swedish House Mafia Don't You Worry Child"
     e = {"title": "Don't You Worry Child", "uploader": "Swedish House Mafia", "duration": 212}
     assert not sc2.rank([e], "Swedish House Mafia", "Don't You Worry Child", None, 403)
-    assert sc2.rank_any([e], "Swedish House Mafia", "Don't You Worry Child", None, 403, True) == [e]
-    assert not sc2.rank_any([e], "Swedish House Mafia", "Don't You Worry Child", None, 403, False)
+    assert sc2.rank_versions([e], "Swedish House Mafia", "Don't You Worry Child", None, 403, "ask") == ([e], True)
+    assert sc2.rank_versions([e], "Swedish House Mafia", "Don't You Worry Child", None, 403, "strict") == ([], False)
+
+
+def test_fetch_offers_other_version_when_asking(tmp_path):
+    class C:
+        streams = True
+
+        def search(self, q, n=10):
+            return [e("Anyma - Eternity", uploader="Anyma", duration=200, url="https://soundcloud.com/a/e")]
+
+    got = sc.fetch(C(), "Anyma", "Eternity", None, tmp_path, ref_length=420, sleep=lambda s: None)
+    assert isinstance(got, sc.Offer) and (got.source, got.url, got.length, got.ref) == \
+        ("soundcloud", "https://soundcloud.com/a/e", 200, 420)
+    assert "3:20 vs Beatport 7:00" in got.message("SoundCloud")
+    assert isinstance(sc.fetch(C(), "Anyma", "Eternity", None, tmp_path, ref_length=420,
+                               sleep=lambda s: None, versions="strict"), str)
