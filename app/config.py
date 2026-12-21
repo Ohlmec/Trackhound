@@ -57,6 +57,10 @@ class Settings:
     soundcloud_gap: int = _int("SOUNDCLOUD_GAP", 5)
     # YouTube Music as the last backup (lossy ~128k, flagged). Against YouTube's terms: off.
     youtube: bool = os.environ.get("YOUTUBE", "0") == "1"
+    # When no file matches Beatport's length (or the tracklist named no edit), another
+    # version of the same track (single, radio edit) can stand in. ask = hold it on the
+    # Downloads page for an OK, 1 = take it, 0 = never.
+    versions: str = {"1": "any", "0": "strict"}.get(os.environ.get("ANY_VERSION", "ask").strip().lower(), "ask")
 
     # Beatport playlists: THROWAWAY account only, never your main/Link account.
     beatport_username: str = os.environ.get("BEATPORT_USERNAME", "")

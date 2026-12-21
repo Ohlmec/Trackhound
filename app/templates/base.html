@@ -10,7 +10,7 @@
 <header>
   <a class="brand" href="/">Trackhound</a>
   {% set here = request.url.path if request is defined else '' %}
-  <nav>{% for href, label in [('/', 'This week'), ('/discover', 'New sets'), ('/beatport', 'Beatport'), ('/downloads', 'Downloads'), ('/watchlist', 'Watchlist'), ('/send', 'Send button')] %}<a href="{{ href }}" class="{{ 'on' if here == href or (href == '/' and here.startswith('/set/')) }}">{{ label }}</a>{% endfor %}</nav>
+  <nav>{% for href, label in [('/', 'This week'), ('/discover', 'New sets'), ('/beatport', 'Beatport'), ('/downloads', 'Downloads'), ('/watchlist', 'Watchlist'), ('/send', 'Send button')] %}<a href="{{ href }}" class="{{ 'on' if here == href or (href == '/' and here.startswith('/set/')) }}">{{ label }}{% if href == '/downloads' %}{% set n = review_count() %}{% if n %} <span class="badge" title="Other versions waiting for your OK">{{ n }}</span>{% endif %}{% endif %}</a>{% endfor %}</nav>
 </header>
 <main>{% block body %}{% endblock %}</main>
 </body>

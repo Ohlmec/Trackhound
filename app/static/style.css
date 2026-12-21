@@ -97,6 +97,11 @@ td.dj a { color:var(--text); font-weight:600; } td.dj a:hover { color:var(--acce
 .pill.not_found, .pill.failed, .pill.error { background:rgba(224,108,95,.13); color:var(--bad); }
 .pill.suspect { background:rgba(224,108,95,.13); color:var(--bad); }
 .pill.owned { background:rgba(139,148,158,.15); color:var(--text); }
+.pill.review { background:rgba(224,168,79,.14); color:var(--warn); }
+.badge { display:inline-block; min-width:18px; padding:0 6px; border-radius:999px; background:var(--warn); color:#111;
+         font-size:11px; font-weight:700; line-height:18px; text-align:center; }
+section.review { border:1px solid var(--warn); border-radius:8px; padding:4px 14px 12px; margin:14px 0 18px; }
+section.review h2 { margin-top:10px; }
 .pill.lowq { background:rgba(224,168,79,.14); color:var(--warn); }
 
 ol.bp li { margin:6px 0; }

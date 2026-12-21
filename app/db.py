@@ -184,7 +184,7 @@ class DB:
         dl_cols = {r["name"] for r in c.execute("PRAGMA table_info(downloads)")}
         for col, typ in (("source", "TEXT"), ("flag", "TEXT"), ("source_url", "TEXT"), ("sc_checked", "INTEGER"),
                          ("quality", "TEXT"), ("cutoff_khz", "REAL"), ("quality_retry", "INTEGER"),
-                         ("yt_checked", "INTEGER")):
+                         ("yt_checked", "INTEGER"), ("offer", "TEXT"), ("version_ok", "INTEGER")):
             if col not in dl_cols:
                 c.execute(f"ALTER TABLE downloads ADD COLUMN {col} {typ}")
         if c.execute("PRAGMA user_version").fetchone()[0] < 2:
@@ -386,13 +386,22 @@ class DB:
 
     def update_download(self, download_id: int, **fields) -> None:
         allowed = {"state", "username", "filename", "fmt", "size", "percent", "skip_users", "message",
-                   "source", "flag", "source_url", "sc_checked", "yt_checked", "quality", "cutoff_khz", "quality_retry"}
+                   "source", "flag", "source_url", "sc_checked", "yt_checked", "quality", "cutoff_khz", "quality_retry",
+                   "offer", "version_ok"}
         fields = {k: v for k, v in fields.items() if k in allowed}
         if not fields:
             return
         sets = ", ".join(f"{k} = ?" for k in fields) + ", updated_at = ?"
         with self.conn() as c:
             c.execute(f"UPDATE downloads SET {sets} WHERE id = ?", (*fields.values(), now(), download_id))
+
+    def download(self, download_id: int) -> sqlite3.Row | None:
+        with self.conn() as c:
+            return c.execute("SELECT * FROM downloads WHERE id = ?", (download_id,)).fetchone()
+
+    def review_count(self) -> int:
+        with self.conn() as c:
+            return c.execute("SELECT COUNT(*) FROM downloads WHERE state = 'review'").fetchone()[0]
 
     def download_targets(self, download_id: int) -> list[sqlite3.Row]:
         """Every set a download belongs to, with the set's title and how it was found."""
@@ -435,7 +444,7 @@ class DB:
     def retry_downloads(self, states: tuple[str, ...] = ("not_found", "failed", "error")) -> int:
         marks = ",".join("?" * len(states))
         with self.conn() as c:
-            return c.execute(f"UPDATE downloads SET state = 'pending', message = NULL, sc_checked = NULL, yt_checked = NULL, updated_at = ? "
+            return c.execute(f"UPDATE downloads SET state = 'pending', message = NULL, offer = NULL, sc_checked = NULL, yt_checked = NULL, updated_at = ? "
                              f"WHERE state IN ({marks})", (now(), *states)).rowcount
 
     def soundcloud_candidates(self, include_pending: bool = False) -> list[sqlite3.Row]:
@@ -473,6 +482,14 @@ class DB:
     def delete_library_files(self, paths: list[str]) -> None:
         with self.conn() as c:
             c.executemany("DELETE FROM library_files WHERE path = ?", [(p,) for p in paths])
+
+    def rekey_library(self, key_fn) -> int:
+        """Recompute every title_key from the stored title (after the matching rules change)."""
+        with self.conn() as c:
+            rows = c.execute("SELECT path, title FROM library_files").fetchall()
+            c.executemany("UPDATE library_files SET title_key = ? WHERE path = ?",
+                          [(key_fn(r[1] or ""), r[0]) for r in rows])
+        return len(rows)
 
     def library_count(self) -> int:
         with self.conn() as c:

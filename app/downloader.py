@@ -1,9 +1,11 @@
 """Works through pending downloads: search slskd, pick the best file, enqueue it."""
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+from collections import Counter
 from typing import Callable
 
 from . import slskd as sk
@@ -18,29 +20,59 @@ def is_running() -> bool:
 
 
 def find_and_queue(client: sk.Slskd, row, sleep: Callable[[float], None] = time.sleep,
-                   ref_length: int | None = None) -> dict:
+                   ref_length: int | None = None, versions: str = "ask") -> dict:
     """Search for one track and enqueue the best file. Returns fields for db.update_download.
 
-    ref_length is the official length (from Beatport) when known; it rejects edits."""
+    ref_length is the official length (from Beatport) when known; it rejects edits.
+    versions says what to do when only another version (single, radio edit) turns up:
+    'any' takes it, 'ask' holds it for your OK (state 'review'), 'strict' skips it."""
     skip = {u for u in (row["skip_users"] or "").split(",") if u}
-    queries = [sk.query_for(row["artist"], row["title"], row["mix"])]
-    plain = sk.query_for(row["artist"], row["title"], row["mix"], with_mix=False)
-    if plain != queries[0]:
-        queries.append(plain)
+    artist, title, mix = row["artist"], row["title"], row["mix"]
+    queries = [sk.query_for(artist, title, mix), sk.query_for(artist, title, mix, with_mix=False)]
+    tq = sk.title_query(title)
+    if tq:
+        queries.append(tq)
+    queries = list(dict.fromkeys(queries))
+    why: Counter = Counter()
+    seen: list[tuple[str, list[dict]]] = []
     for q in queries:
         responses = client.search(q, sleep=sleep)
-        best = sk.choose(responses, row["artist"], row["title"], row["mix"], skip_users=skip,
-                         ref_length=ref_length)
+        seen.append((q, responses))
+        best = sk.choose(responses, artist, title, mix, skip_users=skip, ref_length=ref_length, why=why)
         if best:
-            client.enqueue(best.username, best.filename, best.size)
-            return {"state": "queued", "username": best.username, "filename": best.filename,
-                    "fmt": best.fmt, "size": best.size, "percent": 0,
-                    "message": f"Found with \"{q}\""}
-    return {"state": "not_found", "message": f"No FLAC or MP3 320 match for \"{queries[0]}\""}
+            return enqueue(client, best, f"Found with \"{q}\"")
+    # Nothing matched exactly. Look for another version of the same track (the single
+    # or radio edit when Beatport's ref is the extended mix). Remixes and wrong parts
+    # are still refused. Reuses the results already fetched.
+    for q, responses in (seen if versions != "strict" else []):
+        best = sk.choose(responses, artist, title, mix, skip_users=skip, ref_length=ref_length,
+                         strict=False)
+        if not best:
+            continue
+        note = other_version_note(best.length, ref_length)
+        if versions == "any":
+            return enqueue(client, best, f"Found with \"{q}\" ({note})")
+        offer = {"source": "soulseek", "username": best.username, "filename": best.filename,
+                 "size": best.size, "fmt": best.fmt, "length": best.length, "ref": ref_length}
+        return {"state": "review", "offer": json.dumps(offer),
+                "message": f"Only another version on Soulseek ({note}). Needs your OK."}
+    return {"state": "not_found",
+            "message": f"No FLAC or MP3 320 match for \"{queries[0]}\" ({sk.explain(why)})"}
+
+
+def enqueue(client: sk.Slskd, best: sk.Candidate, message: str) -> dict:
+    client.enqueue(best.username, best.filename, best.size)
+    return {"state": "queued", "username": best.username, "filename": best.filename,
+            "fmt": best.fmt, "size": best.size, "percent": 0, "offer": None, "message": message}
+
+
+def other_version_note(length: int | None, ref_length: int | None) -> str:
+    note = f"other version, {sk.mmss(length)}" if length else "other version"
+    return note + (f" vs Beatport {sk.mmss(ref_length)}" if ref_length else "")
 
 
 def run(db: DB, client: sk.Slskd, gap: int = 3, sleep: Callable[[float], None] = time.sleep,
-        length_for: Callable[[object], int | None] | None = None) -> int:
+        length_for: Callable[[object], int | None] | None = None, versions: str = "ask") -> int:
     """Process every pending row once. Returns how many were queued.
 
     length_for(row) can look up the official length (e.g. on Beatport) for rows
@@ -54,15 +86,16 @@ def run(db: DB, client: sk.Slskd, gap: int = 3, sleep: Callable[[float], None] =
             try:
                 bp = db.beatport_match(row["track_key"])
                 ref = bp["length_s"] if bp else (length_for(row) if length_for else None)
-                fields = find_and_queue(client, row, sleep=sleep, ref_length=ref)
+                fields = find_and_queue(client, row, sleep=sleep, ref_length=ref,
+                                        versions=sk.versions_for(row, versions))
             except sk.SoulseekError as e:
                 log.warning("slskd error on %s - %s: %s", row["artist"], row["title"], e)
                 db.update_download(row["id"], state="error", message=str(e)[:300])
                 continue
-            if fields["state"] == "not_found" and row["quality_retry"] == 1:
+            if fields["state"] in ("not_found", "review") and row["quality_retry"] == 1:
                 # Re-search for a suspect file found nothing better: keep what's filed.
                 fields = {"state": "done", "quality_retry": 2,
-                          "message": f"Suspect ({row['cutoff_khz']} kHz). No better copy found, kept it."}
+                          "offer": None, "message": f"Suspect ({row['cutoff_khz']} kHz). No better copy found, kept it."}
             db.update_download(row["id"], **fields)
             queued += fields["state"] == "queued"
             sleep(gap)

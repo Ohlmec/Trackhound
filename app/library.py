@@ -97,11 +97,21 @@ def good_quality(ext: str, kbps: int | None) -> bool:
     return (kbps or 0) >= 315
 
 
+def ensure_keys(db: DB) -> None:
+    """Re-key indexed titles once after the matching rules change (no file reads)."""
+    if db.meta("library_key_version") != KEY_VERSION:
+        n = db.rekey_library(_title_key)
+        db.set_meta("library_key_version", KEY_VERSION)
+        if n:
+            log.info("Library: re-keyed %d titles for the new matching rules", n)
+
+
 def scan(db: DB, roots: list[Path]) -> dict:
     """Index (or refresh) every audio file under roots. Returns counts."""
     if not _lock.acquire(blocking=False):
         return {"busy": True}
     try:
+        ensure_keys(db)
         known = db.library_mtimes()
         seen: set[str] = set()
         added = 0
@@ -137,6 +147,9 @@ def scan(db: DB, roots: list[Path]) -> dict:
         return {"total": total, "added": added, "removed": len(gone)}
     finally:
         _lock.release()
+
+
+KEY_VERSION = "2"  # bump when _title_key or slskd.norm changes (2: apostrophes join words)
 
 
 def _title_key(title: str) -> str:

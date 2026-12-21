@@ -168,3 +168,60 @@ def test_part_numbers_soulseek():
     assert "Pt. 2" in sk.choose(r, "Artist", "Doin' Alright (Part 2)", None).filename
     assert sk.choose([resp("u", [f("Artist - Doin' Alright (Part 1).flac")])], "Artist", "Doin' Alright (Part 2)", None) is None
     assert sk.mix_keywords("Part 2") == [] and sk.part_number("Pt. II") == "2"
+
+
+def test_apostrophes_join_words():
+    assert sk.norm("Don't You Worry Child") == "dont you worry child"
+    assert sk.norm("Don\u2019t Go Mad") == "dont go mad"
+    assert sk.norm("'Til The End") == "til the end"
+    # Soulseek peers index "Don't" differently, so the query leaves that word out...
+    assert sk.query_for("Swedish House Mafia ft. John Martin", "Don't You Worry Child", None) == \
+        "swedish house mafia you worry child"
+    assert sk.query_for("Swedish House Mafia", "Can't", None) == "swedish house mafia cant"
+    assert sk.title_query("Don't You Worry Child") == "you worry child"
+    assert sk.title_query("Lioness") is None
+
+
+def test_choose_matches_every_apostrophe_spelling():
+    names = ["Swedish House Mafia - Don't You Worry Child.flac",
+             "Swedish House Mafia - Don\u2019t You Worry Child.flac",
+             "Swedish House Mafia - Dont You Worry Child.flac",
+             "Swedish House Mafia - Don_t You Worry Child.flac",
+             "02 Swedish_House_Mafia-Don t You Worry Child (Original Mix).flac"]
+    for name in names:
+        best = sk.choose([resp("u", [f(name, length=403)])], "Swedish House Mafia ft. John Martin",
+                         "Don't You Worry Child", None)
+        assert best, name
+    assert sk.choose([resp("u", [f("Swedish House Mafia - You Worry Child.flac")])],
+                     "Swedish House Mafia", "Don't You Worry Child", None) is None
+
+
+def test_explain_counts_rejections():
+    from collections import Counter
+    why = Counter()
+    sk.choose([resp("u", [f("Swedish House Mafia - Lioness.mp3", bitRate=192),
+                          f("Swedish House Mafia - Lioness (Remix).flac")])],
+              "Swedish House Mafia", "Lioness", None, why=why)
+    assert sk.explain(why) == "2 files seen: 1 not FLAC/MP3 320, 1 a remix"
+    assert sk.explain(Counter()) == "no results"
+
+
+def test_downloader_falls_back_to_title_only_search(tmp_path):
+    db = DB(tmp_path / "s.db")
+    db.queue_downloads([{"artist": "Swedish House Mafia", "title": "Don't You Worry Child", "mix": None,
+                         "is_id": 0, "set_title": "S"}])
+    asked = []
+
+    class S:
+        def search(self, q, sleep=None):
+            asked.append(q)
+            if q != "you worry child":
+                return []
+            return [resp("u", [f("Music\\Swedish House Mafia\\Until Now\\05 Don't You Worry Child.flac", length=403)])]
+
+        def enqueue(self, *a):
+            pass
+
+    downloader.run(db, S(), gap=0, sleep=lambda s: None)
+    assert asked == ["swedish house mafia you worry child", "you worry child"]
+    assert db.downloads()[0]["state"] == "queued"

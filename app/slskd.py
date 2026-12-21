@@ -19,6 +19,7 @@ import unicodedata
 import urllib.parse
 import urllib.request
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -143,14 +144,29 @@ _TRANSLIT = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "ß": "
                            "đ": "d", "Đ": "D", "œ": "oe", "Œ": "OE", "þ": "th"})
 
 
+# Apostrophes inside a word join it up: "Don't" -> "dont", "Rock'n'Roll" -> "rocknroll".
+# Splitting there instead turned "Don't" into "don" + "t", and the lone "t" got dropped.
+_APOS = "'’‘`´ʼ"
+_INNER_APOS = re.compile(rf"(?<=\w)[{_APOS}](?=\w)")
+_APOS_WORD = re.compile(rf"\w+(?:[{_APOS}]\w+)+")
+
+
 def norm(text: str) -> str:
-    text = unicodedata.normalize("NFKD", (text or "").translate(_TRANSLIT))
+    text = _INNER_APOS.sub("", text or "")
+    text = unicodedata.normalize("NFKD", text.translate(_TRANSLIT))
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
 def _words(text: str) -> list[str]:
     return [w for w in norm(text).split() if len(w) > 1 or w.isdigit()]
+
+
+def has_words(want: set[str], have: set[str], have_n: str) -> bool:
+    """Every wanted word is in have. A word of 3+ letters may also sit inside the
+    run-together text, so "dont" still matches a file named "Don_t" or "Don t"."""
+    compact = have_n.replace(" ", "")
+    return all(w in have or (len(w) >= 3 and w in compact) for w in want)
 
 
 _PART_RE = re.compile(r"\b(?:part|pt)\.?\s*([0-9]+|i{1,3}|iv|v)\b", re.I)
@@ -180,12 +196,28 @@ def first_artist(artist: str) -> str:
     return _SPLIT_ARTISTS.split(artist or "")[0].strip() or artist
 
 
-def query_for(artist: str, title: str, mix: str | None, with_mix: bool = True) -> str:
+def _title_words(title: str) -> list[str]:
+    """Title words for a Soulseek search. Words with an apostrophe are left out: peers
+    index "Don't" as "don"+"t", "dont" or "don't" depending on their client, so any
+    spelling we send misses some of them. The matcher still checks those words."""
     title = re.sub(r"\(.*?\)|\[.*?\]", " ", title)  # drop "(feat. X)" etc.
-    parts = _words(first_artist(artist)) + _words(title)
+    title = re.sub(r"\b(?:feat|ft|featuring)\b\.?.*", " ", title, flags=re.I)
+    words = _words(_APOS_WORD.sub(" ", title))
+    return words or _words(title)
+
+
+def query_for(artist: str, title: str, mix: str | None, with_mix: bool = True) -> str:
+    parts = _words(first_artist(artist)) + _title_words(title)
     if with_mix:
         parts += mix_keywords(mix)
     return " ".join(dict.fromkeys(parts))
+
+
+def title_query(title: str) -> str | None:
+    """Last-try search on the title alone (artist folders and tags vary a lot).
+    Only for titles of two or more words; one word alone pulls in too much."""
+    words = list(dict.fromkeys(_title_words(strip_part(title))))
+    return " ".join(words) if len(words) >= 2 and sum(map(len, words)) >= 8 else None
 
 
 @dataclass
@@ -220,14 +252,21 @@ def _format(f: dict) -> tuple[int, str] | None:
 
 
 def choose(responses: list[dict], artist: str, title: str, mix: str | None,
-           ref_length: int | None = None, skip_users: set[str] | None = None) -> Candidate | None:
-    """Best acceptable file, or None. ref_length (seconds) rejects edits when known."""
+           ref_length: int | None = None, skip_users: set[str] | None = None,
+           strict: bool = True, why: Counter | None = None) -> Candidate | None:
+    """Best acceptable file, or None. ref_length (seconds) rejects edits when known.
+
+    strict=False is the second try when nothing fit: the length no longer has to match
+    Beatport (which prefers the extended mix) and radio edits are allowed, so a famous
+    track still lands as its single version. The longer, the better.
+    why, if given, counts the reason each file was turned down."""
     skip_users = skip_users or set()
+    why = why if why is not None else Counter()
     t_words = set(_words(re.sub(r"\(.*?\)|\[.*?\]", " ", title)))
     a_words = set(_words(first_artist(artist)))
     m_words = set(mix_keywords(mix))
     mix_n = norm(mix or "")
-    wants_edit = "edit" in mix_n or "radio" in mix_n
+    wants_edit = "edit" in mix_n or "radio" in mix_n or not strict
     wants_remix = bool(m_words)
     title_n = norm(title)
     want_part = part_number(title, mix)
@@ -238,40 +277,79 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
             continue
         for f in r.get("files", []) or []:
             if f.get("isLocked"):
+                why["locked"] += 1
                 continue
             fmt = _format(f)
             if not fmt:
+                why["not FLAC/MP3 320"] += 1
                 continue
             path = f.get("filename", "")
+            path_n = norm(path)
             base_n = norm(re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0])
-            path_w = set(norm(path).split())
+            path_w = set(path_n.split())
             base_w = set(base_n.split())
-            if not t_words <= base_w or not (a_words & path_w):
+            if not has_words(t_words, base_w, base_n):
+                why["title differs"] += 1
+                continue
+            if not (a_words & path_w) and not has_words(a_words, path_w, path_n):
+                why["artist missing"] += 1
                 continue
             have_part = part_number(re.split(r"[\\/]", path)[-1])
             if have_part != want_part and (want_part or have_part):
+                why["wrong part"] += 1
                 continue
-            if wants_remix and not m_words <= base_w:
+            if wants_remix and not has_words(m_words, base_w, base_n):
+                why["wrong mix"] += 1
                 continue
             if not wants_remix and re.search(r"\b(remix|rework|bootleg|flip)\b", base_n) \
                     and not re.search(r"\b(remix|rework|bootleg|flip)\b", title_n):
+                why["a remix"] += 1
                 continue
             if not wants_edit and re.search(r"\b(radio edit|radio mix|edit)\b", base_n) \
                     and "edit" not in title_n:
+                why["an edit"] += 1
                 continue
             length = f.get("length")
-            if ref_length and length and abs(length - ref_length) > 10:
+            if strict and ref_length and length and abs(length - ref_length) > 10:
+                why["length differs from Beatport"] += 1
                 continue
-            if not ref_length and length and not wants_edit:
-                if length < (240 if "extended" in mix_n else 150):
+            if length and not (mix_n and ("edit" in mix_n or "radio" in mix_n)):
+                floor = 240 if "extended" in mix_n else 150
+                if (strict and not ref_length or not strict) and length < floor:
+                    why["too short"] += 1
                     continue
-            bonus = 1 if (not wants_edit and re.search(r"\b(extended|original mix|club mix)\b", base_n)) else 0
-            score = (fmt[0], -bonus, 0 if r.get("hasFreeUploadSlot") else 1,
+            bonus = 1 if (not ("edit" in mix_n or "radio" in mix_n)
+                          and re.search(r"\b(extended|original mix|club mix)\b", base_n)) else 0
+            # relaxed: prefer the long version, and a plain title over one marked as an edit
+            longer = 0 if strict else (-(length or 0) // 30, 1 if re.search(r"\bedit\b", base_n) else 0)
+            score = (fmt[0], -bonus, longer, 0 if r.get("hasFreeUploadSlot") else 1,
                      r.get("queueLength", 0) or 0, -(r.get("uploadSpeed", 0) or 0))
             cand = Candidate(user, path, int(f.get("size") or 0), fmt[1], length, score)
             if best is None or cand.score < best.score:
                 best = cand
     return best
+
+
+def versions_for(row, default: str) -> str:
+    """'any', 'strict' or 'ask' for one download row: your call on that row wins."""
+    try:
+        ok = row["version_ok"]
+    except (KeyError, IndexError):
+        ok = None
+    return {1: "any", 0: "strict"}.get(ok, default)
+
+
+def mmss(s: int | None) -> str:
+    return f"{s // 60}:{s % 60:02d}" if s else "?"
+
+
+def explain(why: Counter, top: int = 3) -> str:
+    """'48 files: 30 not FLAC/MP3 320, 12 title differs' style summary, or ''."""
+    total = sum(why.values())
+    if not total:
+        return "no results"
+    parts = ", ".join(f"{n} {k}" for k, n in why.most_common(top))
+    return f"{total} files seen: {parts}"
 
 
 SUCCEEDED = "Succeeded"
