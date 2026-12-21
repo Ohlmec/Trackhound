@@ -92,7 +92,8 @@ def _download_job() -> None:
         length_for = None
         if settings.beatport_enabled:
             length_for = lambda row: playlists.length_for(db, beatport_client(), row)  # noqa: E731
-        downloader.run(db, slskd_client(), gap=settings.slskd_search_gap, length_for=length_for)
+        downloader.run(db, slskd_client(), gap=settings.slskd_search_gap, length_for=length_for,
+                       any_version=settings.any_version)
     _soundcloud_job()
     _youtube_job()
 
@@ -103,7 +104,8 @@ def _soundcloud_job() -> None:
         return
     try:
         n = sc.run(db, sc.SoundCloud(streams=settings.soundcloud_streams), settings.music_path,
-                   gap=settings.soundcloud_gap, include_pending=not settings.soulseek_enabled)
+                   gap=settings.soundcloud_gap, include_pending=not settings.soulseek_enabled,
+                   any_version=settings.any_version)
         if n:
             log.info("Got %d tracks from SoundCloud", n)
             _file_downloads()
@@ -117,7 +119,8 @@ def _youtube_job() -> None:
         return
     try:
         n = yt.run(db, yt.YouTube(), settings.music_path, settings.soundcloud, gap=settings.soundcloud_gap,
-                   include_pending=not settings.soulseek_enabled and not settings.soundcloud)
+                   include_pending=not settings.soulseek_enabled and not settings.soundcloud,
+                   any_version=settings.any_version)
         if n:
             log.info("Got %d tracks from YouTube Music", n)
             _file_downloads()
@@ -177,6 +180,7 @@ async def lifespan(app: FastAPI):
     sched.add_job(_scan_job, CronTrigger(day_of_week=settings.scan_day, hour=settings.scan_hour,
                                          timezone=settings.timezone), id="weekly-scan",
                   max_instances=1, coalesce=True)
+    library.ensure_keys(db)
     if _library_roots():
         sched.add_job(_library_job, CronTrigger(day_of_week=settings.scan_day, hour=max(0, settings.scan_hour - 1),
                                                 timezone=settings.timezone), id="library", max_instances=1)

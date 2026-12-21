@@ -88,7 +88,7 @@ def score(entry: dict, artist: str, title: str, mix: str | None, ref_length: int
     want_title = set(sk._words(re.sub(r"\(.*?\)|\[.*?\]", " ", sk.strip_part(title))))
     want_artist = set(sk._words(sk.first_artist(artist)))
     want_mix = set(sk.mix_keywords(mix))
-    if not want_title or not want_title <= t_words:
+    if not want_title or not sk.has_words(want_title, t_words, t_n):
         return None
     # The original artist or the remixer has to show up in the title or uploader name.
     if not (want_artist & hay) and not (want_mix and want_mix <= hay):
@@ -128,7 +128,22 @@ def rank(entries: list[dict], artist: str, title: str, mix: str | None,
 
 
 def query_for(artist: str, title: str, mix: str | None) -> str:
-    return sk.query_for(artist, title, mix)
+    """Plain words for a web search engine. Unlike Soulseek, these handle "Don't" fine,
+    so the apostrophe stays."""
+    title = re.sub(r"\(.*?\)|\[.*?\]", " ", title)
+    title = re.sub(r"\b(?:feat|ft|featuring)\b\.?.*", " ", title, flags=re.I)
+    keep = re.sub(r"[^\w'\u2019]+", " ", f"{sk.first_artist(artist)} {title}")
+    return " ".join([*keep.split(), *sk.mix_keywords(mix)])
+
+
+def rank_any(entries: list[dict], artist: str, title: str, mix: str | None,
+             ref_length: int | None, any_version: bool, ranker=None) -> list[dict]:
+    """Exact length first; if nothing fits and any_version, any length (single vs extended)."""
+    ranker = ranker or rank
+    ranked = ranker(entries, artist, title, mix, ref_length)
+    if not ranked and ref_length and any_version:
+        ranked = ranker(entries, artist, title, mix, None)
+    return ranked
 
 
 @dataclass
@@ -181,10 +196,10 @@ def describe(path: Path, info: dict) -> tuple[str, str | None, str]:
 
 def fetch(client: SoundCloud, artist: str, title: str, mix: str | None, dest: Path,
           ref_length: int | None = None, sleep: Callable[[float], None] = time.sleep,
-          candidates: int = 3) -> Result | str:
+          candidates: int = 3, any_version: bool = True) -> Result | str:
     """Find and download one track. Returns a Result, or a reason string if nothing fit."""
     q = query_for(artist, title, mix)
-    ranked = rank(client.search(q), artist, title, mix, ref_length)
+    ranked = rank_any(client.search(q), artist, title, mix, ref_length, any_version)
     if not ranked:
         return f"No SoundCloud match for \"{q}\""
     stream_pick = None
@@ -220,7 +235,8 @@ def _download(client: SoundCloud, url: str, dest: Path, fmt: str) -> Result:
 
 
 def run(db: DB, client: SoundCloud, music_dir: Path, gap: int = 5,
-        sleep: Callable[[float], None] = time.sleep, include_pending: bool = False) -> int:
+        sleep: Callable[[float], None] = time.sleep, include_pending: bool = False,
+        any_version: bool = True) -> int:
     """Try SoundCloud for every not-found row not tried yet. Returns how many were downloaded.
 
     include_pending also takes pending rows (used when Soulseek isn't set up)."""
@@ -233,7 +249,8 @@ def run(db: DB, client: SoundCloud, music_dir: Path, gap: int = 5,
             bp = db.beatport_match(row["track_key"])
             ref = bp["length_s"] if bp and bp["bp_id"] else None
             try:
-                res = fetch(client, row["artist"], row["title"], row["mix"], dest, ref, sleep=sleep)
+                res = fetch(client, row["artist"], row["title"], row["mix"], dest, ref, sleep=sleep,
+                            any_version=any_version)
             except SoundCloudError as e:
                 log.warning("SoundCloud failed on %s - %s: %s", row["artist"], row["title"], e)
                 db.update_download(row["id"], sc_checked=1, message=f"SoundCloud error: {e}"[:300],

@@ -118,6 +118,9 @@ How it works:
 - The **Downloads** page shows progress. A failed transfer is retried from a different user. "Retry not found / failed" searches again later.
 - Finished files are filed into one folder per set: `MUSIC_DIR/complete/<DJ> - <Set>/NN Artist - Title (Mix).flac`, in set order. A track in more than one set is hard-linked into each folder, so it takes no extra space.
 - When the Beatport lookup is set up, a file more than 10 seconds off Beatport's length for that version is skipped, which catches edits that slip past the filename checks.
+- Searches run as artist + title, then without the remixer, then on the title alone (two or more words). Words with an apostrophe ("Don't") are left out of the Soulseek search, since peers index them differently, but the file still has to match them, in any spelling (Don't, Dont, Don_t).
+- If nothing matches exactly, another version of the same track is taken rather than nothing: the single or radio edit when Beatport's length is the extended mix. The longest one wins and the Downloads page says "other version, 3:32 vs Beatport 6:43". Remixes and wrong parts are never taken. `ANY_VERSION=0` turns this off (SoundCloud and YouTube follow it too).
+- A track that isn't found says why, e.g. "48 files seen: 30 not FLAC/MP3 320, 12 length differs from Beatport".
 
 ### Without a VPN (not recommended)
 
@@ -212,6 +215,7 @@ Matches are cached and lookups are spaced a second apart. The login token is sav
 | `SLSKD_SHARED_DIR` | empty folder | What's shared back to Soulseek |
 | `SOUNDCLOUD` / `SOUNDCLOUD_STREAMS` | 1 / 0 | SoundCloud fallback; streams off |
 | `YOUTUBE` | 0 | YouTube Music as the last backup |
+| `ANY_VERSION` | 1 | Take a single/radio edit when no file matches the exact version |
 | `BEATPORT_USERNAME` / `BEATPORT_PASSWORD` | blank | Throwaway Beatport login (experimental) |
 | `BEATPORT_CLIENT_ID` | blank | Override if the automatic lookup fails |
 

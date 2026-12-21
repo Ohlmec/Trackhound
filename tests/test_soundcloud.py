@@ -158,3 +158,13 @@ def describe_ok(p):
 class _Row(dict):
     def keys(self):
         return super().keys()
+
+
+def test_query_keeps_apostrophe_and_any_version():
+    from app import soundcloud as sc2
+    assert sc2.query_for("Swedish House Mafia ft. John Martin", "Don't You Worry Child", None) == \
+        "Swedish House Mafia Don't You Worry Child"
+    e = {"title": "Don't You Worry Child", "uploader": "Swedish House Mafia", "duration": 212}
+    assert not sc2.rank([e], "Swedish House Mafia", "Don't You Worry Child", None, 403)
+    assert sc2.rank_any([e], "Swedish House Mafia", "Don't You Worry Child", None, 403, True) == [e]
+    assert not sc2.rank_any([e], "Swedish House Mafia", "Don't You Worry Child", None, 403, False)

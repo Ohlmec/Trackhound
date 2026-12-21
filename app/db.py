@@ -474,6 +474,14 @@ class DB:
         with self.conn() as c:
             c.executemany("DELETE FROM library_files WHERE path = ?", [(p,) for p in paths])
 
+    def rekey_library(self, key_fn) -> int:
+        """Recompute every title_key from the stored title (after the matching rules change)."""
+        with self.conn() as c:
+            rows = c.execute("SELECT path, title FROM library_files").fetchall()
+            c.executemany("UPDATE library_files SET title_key = ? WHERE path = ?",
+                          [(key_fn(r[1] or ""), r[0]) for r in rows])
+        return len(rows)
+
     def library_count(self) -> int:
         with self.conn() as c:
             return c.execute("SELECT COUNT(*) FROM library_files").fetchone()[0]

@@ -98,9 +98,9 @@ def describe(path: Path, info: dict) -> tuple[str, str, str]:
 
 
 def fetch(client: YouTube, artist: str, title: str, mix: str | None, dest: Path,
-          ref_length: int | None = None) -> Result | str:
+          ref_length: int | None = None, any_version: bool = True) -> Result | str:
     q = sc.query_for(artist, title, mix)
-    ranked = rank(client.search(q), artist, title, mix, ref_length)
+    ranked = sc.rank_any(client.search(q), artist, title, mix, ref_length, any_version, ranker=rank)
     if not ranked:
         return f"No YouTube Music match for \"{q}\""
     e = ranked[0]
@@ -117,7 +117,8 @@ def fetch(client: YouTube, artist: str, title: str, mix: str | None, dest: Path,
 
 
 def run(db: DB, client: YouTube, music_dir: Path, soundcloud_on: bool, gap: int = 5,
-        sleep: Callable[[float], None] = time.sleep, include_pending: bool = False) -> int:
+        sleep: Callable[[float], None] = time.sleep, include_pending: bool = False,
+        any_version: bool = True) -> int:
     """Try YouTube Music for every row nothing else found. Returns how many were downloaded."""
     if not _lock.acquire(blocking=False):
         return 0
@@ -128,7 +129,7 @@ def run(db: DB, client: YouTube, music_dir: Path, soundcloud_on: bool, gap: int 
             bp = db.beatport_match(row["track_key"])
             ref = bp["length_s"] if bp and bp["bp_id"] else None
             try:
-                res = fetch(client, row["artist"], row["title"], row["mix"], dest, ref)
+                res = fetch(client, row["artist"], row["title"], row["mix"], dest, ref, any_version=any_version)
             except YouTubeError as e:
                 log.warning("YouTube failed on %s - %s: %s", row["artist"], row["title"], e)
                 db.update_download(row["id"], yt_checked=1, state="not_found",

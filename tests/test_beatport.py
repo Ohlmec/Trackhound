@@ -176,8 +176,34 @@ def test_length_lookup_used_when_not_cached(tmp_path):
         def enqueue(self, *a):
             seen.append(a)
 
-    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 412)
+    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 412, any_version=False)
     assert not seen and db.downloads()[0]["state"] == "not_found"  # 300 s file is an edit
+    assert "length differs from Beatport" in db.downloads()[0]["message"]
+
+
+def test_other_version_taken_when_nothing_matches_length(tmp_path):
+    db = DB(tmp_path / "s.db")
+    db.queue_downloads([{"artist": "Swedish House Mafia ft. John Martin", "title": "Don't You Worry Child",
+                         "mix": None, "is_id": 0, "set_title": "S"}])
+    seen = []
+
+    class S:
+        def search(self, q, sleep=None):
+            return [{"username": "u", "hasFreeUploadSlot": True, "files": [
+                {"filename": "SHM\\Swedish House Mafia - Don't You Worry Child (Radio Edit).flac",
+                 "size": 30_000_000, "extension": "flac", "length": 212},
+                {"filename": "SHM\\Swedish House Mafia - Don't You Worry Child.flac",
+                 "size": 30_000_000, "extension": "flac", "length": 213},
+                {"filename": "SHM\\Swedish House Mafia - Don't You Worry Child (Remix).flac",
+                 "size": 30_000_000, "extension": "flac", "length": 400}]}]
+
+        def enqueue(self, *a):
+            seen.append(a)
+
+    downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 403)
+    row = db.downloads()[0]
+    assert row["state"] == "queued" and seen[0][1].endswith("Child.flac")
+    assert "other version, 3:33 vs Beatport 6:43" in row["message"]
 
 
 def test_match_only_and_links(tmp_path):
