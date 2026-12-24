@@ -260,6 +260,29 @@ def test_peer_with_slash_in_name_is_skipped():
     assert best.username == "ok"
 
 
+def test_album_name_is_not_the_title():
+    folder = "Axwell \u039b Ingrosso\\More Than You Know\\"
+    wrong = f(folder + "Axwell \u039b Ingrosso_More Than You Know_08_On My Way.flac")
+    right = f(folder + "Axwell \u039b Ingrosso_More Than You Know_01_More Than You Know.flac")
+    pick = lambda files: sk.choose([resp("u", files)], "Axwell \u039b Ingrosso", "More Than You Know", None)  # noqa: E731
+    assert pick([wrong]) is None
+    assert pick([wrong, right]).filename == right["filename"]
+
+
+def test_title_in_file_name_styles():
+    for title, base in [
+        ("Reload", "Sebastian Ingrosso-Reload-02 Reload (vocal version extended mix)"),
+        ("Lioness", "Swedish House Mafia-Lioness-01-Lioness"),
+        ("Opus", "Eric Prydz - Opus - 08 - Extended Mix"),
+        ("Opus", "Eric Prydz - Opus - 10 - 8A"),
+        ("Opus", "02 - Opus - Eric Prydz"),
+        ("Dream Controller", "1-02 Dream Controller - Extended Mix"),
+        ("On My Way", "Axwell_More Than You Know_08_On My Way"),
+    ]:
+        assert sk.title_in(set(sk._words(title)), base), (title, base)
+    assert not sk.title_in({"opus"}, "Eric Prydz - Opus - 1-04 - Liberate")
+
+
 def test_lossy_tiers_rank_below_320():
     name = "Anyma - Eternity"
     v0 = resp("v0", [f(name + ".mp3", bitRate=245)])

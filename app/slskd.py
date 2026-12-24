@@ -169,6 +169,27 @@ def has_words(want: set[str], have: set[str], have_n: str) -> bool:
     return all(w in have or (len(w) >= 3 and w in compact) for w in want)
 
 
+# "Artist-Album-08-Title": a track number set off by separators, with a name before it.
+_TRACK_NO = re.compile(r"[-_]\s*(?:\d{1,2}[-.])?\d{2}(?=[\s._-])")
+
+
+def title_in(want: set[str], base: str) -> bool:
+    """The title is in a file name (no folder, no extension), and not just as the album's
+    name: "Artist_More Than You Know_08_On My Way" is On My Way."""
+    base_n = norm(base)
+    if not has_words(want, set(base_n.split()), base_n):
+        return False
+    for m in _TRACK_NO.finditer(base):
+        after = norm(base[m.end():])
+        # Only a real name after the number counts, not "Title - 08 - Extended Mix" or a key.
+        if not any(len(w) >= 2 and w.isalpha() and w not in GENERIC_MIX for w in after.split()):
+            continue
+        before = norm(base[:m.start()])
+        if has_words(want, set(before.split()), before) and not has_words(want, set(after.split()), after):
+            return False
+    return True
+
+
 _PART_RE = re.compile(r"\b(?:part|pt)\.?\s*([0-9]+|i{1,3}|iv|v)\b", re.I)
 _ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5"}
 
@@ -327,7 +348,7 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
             base_n = norm(re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0])
             path_w = set(path_n.split())
             base_w = set(base_n.split())
-            if not has_words(t_words, base_w, base_n):
+            if not title_in(t_words, re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0]):
                 why["title differs"] += 1
                 continue
             if not (a_words & path_w) and not has_words(a_words, path_w, path_n):
