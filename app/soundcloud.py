@@ -92,7 +92,7 @@ def score(entry: dict, artist: str, title: str, mix: str | None, ref_length: int
     if not want_title or not sk.has_words(want_title, t_words, t_n):
         return None
     # The original artist or the remixer has to show up in the title or uploader name.
-    if not (want_artist & hay) and not (want_mix and want_mix <= hay):
+    if not sk.artist_in(artist, f"{sc_title} {uploader}") and not (want_mix and want_mix <= hay):
         return None
     have_part, want_part = sk.part_number(sc_title), sk.part_number(title, mix)
     if have_part != want_part and (have_part or want_part):
@@ -114,7 +114,7 @@ def score(entry: dict, artist: str, title: str, mix: str | None, ref_length: int
             return None
     elif dur > 15 * 60 or _LONG_FORM.search(t_n):
         return None  # a whole set, not the track
-    official = bool(want_artist & set(sk.norm(uploader).split())) or bool(
+    official = sk.artist_in(artist, uploader) or bool(
         want_mix and want_mix <= set(sk.norm(uploader).split()))
     closeness = -abs(dur - ref_length) if ref_length and dur else 0
     extra = len(t_words - want_title - want_artist - want_mix)  # fewer stray words = cleaner title

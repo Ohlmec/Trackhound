@@ -254,6 +254,61 @@ def test_short_title_not_searched_alone_when_artist_search_had_results():
     assert sk.title_query("Go Mad", short_ok=True) == "go mad"
 
 
+def test_one_shared_artist_word_is_not_the_artist(tmp_path):
+    """"House" in an album name and "One" in "One of Us" passed for Swedish House Mafia - One."""
+    db = DB(tmp_path / "s.db")
+    db.queue_downloads([{"artist": "Swedish House Mafia ft. Pharrell Williams", "title": "One (Your Name)",
+                         "mix": None, "is_id": 0, "set_title": "S"}])
+    wrong = f("music\\Everlast\\2018 - Whitey Ford\u2019s House of Pain\\"
+              "Everlast-Whitey Ford\u2019s House of Pain-01-One of Us-[FLAC].flac", length=216)
+    right = f("Swedish House Mafia\\Until One\\01 One (Your Name).flac", length=351)
+    found = [wrong]
+
+    class S:
+        def search(self, q, sleep=None):
+            return [resp("u", found)] if q == "one" else []  # the server filters the artist name
+
+        def enqueue(self, *a):
+            pass
+
+    def run():
+        downloader.run(db, S(), gap=0, sleep=lambda s: None, length_for=lambda row: 351)
+        return db.downloads()[0]
+
+    row = run()
+    assert row["state"] == "not_found" and row["offer"] is None
+    found.append(right)
+    db.update_download(row["id"], state="pending")
+    row = run()
+    assert row["state"] == "queued" and row["filename"] == right["filename"]
+
+
+def test_artist_in_accepts_other_spellings():
+    for artist, text in [
+        ("Swedish House Mafia", "SHM - One.flac"),
+        ("Swedish House Mafia", "officialswedishhousemafia"),
+        ("Swedish House Mafia", "04-swedish_house_mafia-one.flac"),
+        ("Eric Prydz", "Prydz, Eric - Opus.flac"),
+        ("Eric Prydz", "E. Prydz - Opus.flac"),
+        ("The Chemical Brothers", "Chemical Brothers\\Galvanize.flac"),
+        ("DJ Koze", "Koze - Pick Up.flac"),
+        ("Ian O'Donovan", "Ian O Donovan - Alive.flac"),
+        ("A.M.R", "AMR - Sand Dunes.flac"),
+        ("R\u00f6yksopp & Robyn", "Royksopp - Monument.flac"),
+        ("\u041a\u0438\u043d\u043e", "\u041a\u0418\u041d\u041e - 01.flac"),
+    ]:
+        assert sk.artist_in(artist, text), (artist, text)
+    for artist, text in [
+        ("Swedish House Mafia", "House\\Various - One.flac"),
+        ("Eric Prydz", "Eric Clapton - Opus.flac"),
+        ("ZAC", "Zachary Cale\\False Spring\\9 - Man Beside You.flac"),
+        ("X CLUB.", "X-Cess! - With You"),
+        ("X CLUB.", "Club Hits\\With You.flac"),
+        ("\u041a\u0438\u043d\u043e", "Everlast - One.flac"),
+    ]:
+        assert not sk.artist_in(artist, text), (artist, text)
+
+
 def test_peer_with_slash_in_name_is_skipped():
     files = [f("Anyma - Eternity.flac")]
     best = sk.choose([resp("dj/peace", files), resp("ok", files, free=False)], "Anyma", "Eternity", None)

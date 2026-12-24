@@ -196,6 +196,46 @@ def first_artist(artist: str) -> str:
     return _SPLIT_ARTISTS.split(artist or "")[0].strip() or artist
 
 
+def _spelled(word: str, tokens: list[str]) -> bool:
+    """word is one of the tokens, or several in a row run together ("O Donovan")."""
+    for i in range(len(tokens)):
+        run = ""
+        for t in tokens[i:]:
+            run += t
+            if run == word:
+                return True
+            if len(run) >= len(word):
+                break
+    return False
+
+
+def artist_in(artist: str, text: str) -> bool:
+    """The lead artist is named in text (a file path, an upload title...).
+
+    Every word has to be there, in any order: one word alone let "House" in an album name
+    pass for Swedish House Mafia. Whole words only, so "ZAC" isn't found in "Zachary",
+    except that a long full name may sit inside a longer one (upload accounts). "The" and
+    "DJ" may be missing, three or more words may be initials ("SHM"), and first names may
+    be an initial ("E. Prydz")."""
+    lead = first_artist(artist)
+    text_n = norm(text)
+    have = text_n.split()
+    names = norm(lead).split()
+    if not names:  # nothing in Latin letters to compare
+        return bool(lead.strip()) and lead.strip().casefold() in text.casefold()
+    joined = "".join(names)
+    if all(_spelled(w, have) for w in set(names) - {"the", "dj"} or names) or _spelled(joined, have):
+        return True
+    if len(joined) >= 8 and joined in "".join(have):
+        return True
+    if len(names) >= 3 and "".join(w[0] for w in names) in have:
+        return True
+    if len(names) < 2 or len(names[-1]) < 3:
+        return False
+    first = " ".join(f"(?:{w}|{w[0]})" for w in names[:-1])
+    return re.search(rf"\b{first} {names[-1]}\b", text_n) is not None
+
+
 def _title_words(title: str) -> list[str]:
     """Title words for a Soulseek search. Words with an apostrophe are left out: peers
     index "Don't" as "don"+"t", "dont" or "don't" depending on their client, so any
@@ -297,7 +337,6 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
     skip_users = skip_users or set()
     why = why if why is not None else Counter()
     t_words = set(_words(re.sub(r"\(.*?\)|\[.*?\]", " ", title)))
-    a_words = set(_words(first_artist(artist)))
     m_words = set(mix_keywords(mix))
     mix_n = norm(mix or "")
     wants_edit = "edit" in mix_n or "radio" in mix_n or not strict
@@ -323,14 +362,12 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
                 why["under 192k or unknown" if lossy else "not FLAC/MP3 320"] += 1
                 continue
             path = f.get("filename", "")
-            path_n = norm(path)
             base_n = norm(re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0])
-            path_w = set(path_n.split())
             base_w = set(base_n.split())
             if not has_words(t_words, base_w, base_n):
                 why["title differs"] += 1
                 continue
-            if not (a_words & path_w) and not has_words(a_words, path_w, path_n):
+            if not artist_in(artist, path):
                 why["artist missing"] += 1
                 continue
             have_part = part_number(re.split(r"[\\/]", path)[-1])

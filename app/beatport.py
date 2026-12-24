@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .slskd import first_artist, mix_keywords, norm, part_number, strip_part
+from .slskd import artist_in, first_artist, mix_keywords, norm, part_number, strip_part
 
 log = logging.getLogger("beatport")
 
@@ -256,7 +256,6 @@ def _title(text: str) -> str:
 def match(candidates: list[BPTrack], artist: str, title: str, mix: str | None) -> BPTrack | None:
     """Best catalog hit for a tracklist entry, or None when nothing is close enough."""
     want_title = _title(title)
-    want_artist = set(norm(first_artist(artist)).split())
     want_mix = norm(strip_part(mix))
     want_keys = set(mix_keywords(mix))
     want_part = part_number(title, mix)
@@ -266,8 +265,7 @@ def match(candidates: list[BPTrack], artist: str, title: str, mix: str | None) -
             continue
         if part_number(c.name, c.mix) != want_part:
             continue  # "Part 2" must not match "Part 1" (or the plain track)
-        artists = set(norm(" ".join(c.artists)).split())
-        if not want_artist & artists:
+        if not artist_in(artist, " ".join(c.artists)):
             continue
         have_mix = norm(strip_part(c.mix))
         if want_keys:
