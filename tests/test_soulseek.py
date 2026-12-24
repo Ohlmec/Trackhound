@@ -331,7 +331,7 @@ def test_title_words_have_to_be_together():
     assert pick("Don't You Worry", "X CLUB\\02 Don_t You Worry.flac")
     assert pick("Black & White", "X CLUB\\Black and White.flac")
     assert pick("One (Your Name)", "X CLUB\\One.flac")
-    assert pick("Hollow feat. Bonn", "X CLUB, Bonn - Hollow.flac")
+    assert pick("Hollow feat. Bonn", "X CLUB. feat. Bonn - Hollow.flac")
 
 
 def test_title_in_file_name_styles():
