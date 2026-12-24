@@ -197,6 +197,43 @@ def title_in(want: set[str], base: str, phrase: str = "") -> bool:
     return True
 
 
+_DASH = re.compile(r"[\s_]+[-\u2013\u2014][\s_]+")
+_FILLER = re.compile(r"\d+[ab]?|\d+bpm")
+_SITE = re.compile(r"\bwww\.|\w\.(?:com|net|org|info|ru)\b", re.I)
+
+
+def _sections(name: str) -> list[str]:
+    """"01 - Artist - Title - Extended Mix" -> ["Artist", "Title"]: the parts between
+    dashes, without the ones that are only a number, a key, a mix name or a website."""
+    return [p for p in _DASH.split(name)
+            if not _SITE.search(p) and any(w not in GENERIC_MIX and not _FILLER.fullmatch(w) for w in norm(p).split())]
+
+
+def sections_fit(path: str, artist: str, title: str) -> bool:
+    """For files named "Artist - Title" (or "Title - Artist", or with an album between):
+    the artist and the title each have to be in their own part. True for any other name,
+    which this can't judge. A part may name any credited artist, since peers often list
+    the lead one as a "feat."; an "Album - Title" file needs a folder named after them."""
+    *folders, name = re.split(r"[\\/]", path)
+    parts = _sections(name.rsplit(".", 1)[0])
+    if len(parts) < 2 or _DASH.search(title):
+        return True
+    credited = [a for a in _SPLIT_ARTISTS.split(artist) if norm(a)] or [artist]
+    title = re.sub(r"\b(?:feat|ft|featuring)\b\.?.*", " ", title, flags=re.I)
+    want = set(_words(title))
+
+    def has_artist(part: str) -> bool:
+        return any(artist_in(a, part) for a in credited)
+
+    if has_artist(parts[0]) and title_in(want, parts[-1], title):
+        return True
+    if has_artist(parts[-1]) and title_in(want, parts[0], title):
+        return True
+    names = {norm(a) for a in credited}
+    own_folder = any(norm(p) in names for f in folders for p in _DASH.split(f))
+    return own_folder and not has_artist(name) and title_in(want, parts[-1], title)
+
+
 _PART_RE = re.compile(r"\b(?:part|pt)\.?\s*([0-9]+|i{1,3}|iv|v)\b", re.I)
 _ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5"}
 
@@ -398,6 +435,9 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
                 continue
             if not artist_in(artist, path):
                 why["artist missing"] += 1
+                continue
+            if not sections_fit(path, artist, plain_title):
+                why["artist or title in the wrong place"] += 1
                 continue
             have_part = part_number(re.split(r"[\\/]", path)[-1])
             if have_part != want_part and (want_part or have_part):

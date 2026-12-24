@@ -406,3 +406,29 @@ def test_suspect_flac_is_not_swapped_for_aac(tmp_path):
         client = BySearch(plain=[resp("aac", [f("Anyma - Eternity.m4a", bitRate=256)])])
         downloader.run(db, client, gap=0, sleep=lambda s: None, lossy=True)
         assert client.queued == queued
+
+
+def test_artist_and_title_each_in_their_own_part():
+    def ok(artist, title, path):
+        return sk.choose([resp("u", [f(path)])], artist, title, None) is not None
+
+    for artist, title, path in [
+        ("Future", "Mask Off", "m\\Future - Mask Off.flac"),
+        ("Future", "Mask Off", "m\\03 - Future - HNDRXX - 07 - Mask Off.flac"),
+        ("Larry Latenight", "Addicted", "m\\Addicted (Extended Mix) - Larry Latenight.flac"),
+        ("Rhodes, CAMELPHAT", "For a Feeling", "m\\0496 - CamelPhat - For a Feeling (feat. RHODES).flac"),
+        ("Durante", "Dream Controller", "Durante\\1-02 Dream Controller - Extended Mix.flac"),
+        ("Swedish House Mafia", "Greyhound", "Swedish House Mafia\\Until Now - Greyhound.flac"),
+        ("Swedish House Mafia", "Greyhound", "Swedish House Mafia\\Until Now\\01 - Greyhound.flac"),
+        ("Justice", "Justice", "m\\Justice - Justice.flac"),
+        ("7 Skies", "Mi Amor", "m\\88. 7 Skies - Mi Amor - 8A.flac"),
+        ("Bonn", "Hollow", "m\\Bonn - Hollow (Original Mix) - www.example.com.flac"),
+    ]:
+        assert ok(artist, title, path), path
+    for artist, title, path in [
+        ("Future", "Mask Off", "Future House\\Other Guy - Mask Off.flac"),
+        ("Future", "Mask Off", "m\\Other Guy - Mask Off (Future Mix).flac"),
+        ("Justice", "Justice", "m\\Justice - Genesis.flac"),
+        ("X CLUB.", "Stay With Me", "m\\X CLUB. - Stay With Me - Popstar.flac"),
+    ]:
+        assert not ok(artist, title, path), path
