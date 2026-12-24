@@ -35,6 +35,13 @@ def test_score_rules():
     assert sc.score(e("Mau P - Doin' Alright Part 1"), "Mau P", "Doin' Alright", "Part 2", None) is None
 
 
+def test_score_needs_the_whole_artist_name():
+    s = lambda ent, mix=None: sc.score(ent, "Swedish House Mafia", "One", mix, None)  # noqa: E731
+    assert s(e("One of Us", uploader="House Nation")) is None
+    assert s(e("One", uploader="officialswedishhousemafia")) is not None
+    assert s(e("One (Someone Remix)", uploader="Someone"), "Someone Remix") is not None
+
+
 def test_rank_prefers_official_uploader():
     a = e("Anyma - Eternity", uploader="random fan", views=10**6)
     b = e("Anyma - Eternity", uploader="Anyma", views=10)

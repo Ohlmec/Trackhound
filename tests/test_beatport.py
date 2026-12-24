@@ -114,6 +114,12 @@ def test_match_rules():
     assert bp.query_for("Folamour", "Ivory", "Kevin de Vries Remix") == "Folamour Ivory kevin de vries"
 
 
+def test_match_needs_the_whole_artist_name():
+    t = bp.BPTrack(1, "With You", "Extended Mix", ["X-Cess!"], 354, 145, None)
+    assert bp.match([t], "X CLUB. & Megra", "With You", None) is None
+    assert bp.match([t], "X-Cess!", "With You", None) is t
+
+
 def _rows():
     mk = lambda a, t, m, i=0: {"artist": a, "title": t, "mix": m, "is_id": i, "set_title": "Set"}  # noqa: E731
     return [mk("Anyma", "Eternity", None), mk("Folamour", "Ivory", "Kevin de Vries Remix"),
