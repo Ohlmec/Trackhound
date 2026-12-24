@@ -484,7 +484,8 @@ def versions_for(row, default: str) -> str:
     return {1: "any", 0: "strict"}.get(ok, default)
 
 
-def mmss(s: int | None) -> str:
+def mmss(s: float | None) -> str:
+    s = round(s or 0)  # SoundCloud's lengths have decimals
     return f"{s // 60}:{s % 60:02d}" if s else "?"
 
 

@@ -190,3 +190,9 @@ def test_fetch_offers_other_version_when_asking(tmp_path):
     assert "3:20 vs Beatport 7:00" in got.message("SoundCloud")
     assert isinstance(sc.fetch(C(), "Anyma", "Eternity", None, tmp_path, ref_length=420,
                                sleep=lambda s: None, versions="strict"), str)
+
+
+def test_other_version_note_with_decimal_length():
+    offer = sc.Offer("soundcloud", "u", "t", 195.473, 256)
+    assert offer.message("SoundCloud") == \
+        "Only another version on SoundCloud (other version, 3:15 vs Beatport 4:16). Needs your OK."
