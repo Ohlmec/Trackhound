@@ -11,6 +11,7 @@ nothing is ever deleted because of it.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ RATE = 44100
 LOSSLESS = {"flac", "wav", "aiff", "aif", "alac"}
 LOSSLESS_MIN_KHZ = 19.5   # below this a "lossless" file was almost certainly lossy first
 MP3_320_MIN_KHZ = 18.5    # below this a "320" is really a 192 or 128
+LOSSY_MIN_KHZ = 17.5      # below this a 192+ file was made from a 128 (real 192s reach about 18.5)
 CLIFF_DB = 20             # a lossy encoder's low-pass drops at least this much within ~1 kHz
 
 
@@ -78,12 +80,19 @@ def cutoff_khz(path: Path, ffmpeg: str = "ffmpeg") -> float | None:
     return round(RATE / 2000, 1)  # no wall: content runs to the top
 
 
+def is_lossy_label(fmt: str | None) -> bool:
+    """A plain below-320 label from Soulseek ("AAC 256", "MP3 192"). SoundCloud and YouTube
+    ones ("AAC 160 (SC stream)") don't count; they're already flagged as low quality."""
+    return fmt != "MP3 320" and bool(re.fullmatch(r"[A-Z0-9]+ \d+", fmt or ""))
+
+
 def judge(path: Path, fmt: str | None, ffmpeg: str = "ffmpeg") -> Verdict:
     """fmt is the label we downloaded it as ("FLAC", "MP3 320", ...)."""
     ext = path.suffix.lower().lstrip(".")
-    claims_lossless = ext in LOSSLESS
+    claims_lossless = ext in LOSSLESS or fmt == "ALAC"
     claims_320 = ext == "mp3" and "320" in (fmt or "")
-    if not (claims_lossless or claims_320):
+    claims_lossy = not claims_320 and is_lossy_label(fmt)
+    if not (claims_lossless or claims_320 or claims_lossy):
         return Verdict("unknown", None, "")
     try:
         khz = cutoff_khz(path, ffmpeg)
@@ -93,7 +102,9 @@ def judge(path: Path, fmt: str | None, ffmpeg: str = "ffmpeg") -> Verdict:
     if khz is None:
         return Verdict("unknown", None, "")
     if claims_lossless and khz < LOSSLESS_MIN_KHZ:
-        return Verdict("suspect", khz, f"Suspect: {ext.upper()} cuts off at {khz} kHz, likely made from an MP3")
+        return Verdict("suspect", khz, f"Suspect: {'ALAC' if ext == 'm4a' else ext.upper()} cuts off at {khz} kHz, likely made from an MP3")
     if claims_320 and khz < MP3_320_MIN_KHZ:
         return Verdict("suspect", khz, f"Suspect: 320 cuts off at {khz} kHz, likely re-encoded from a lower bitrate")
+    if claims_lossy and khz < LOSSY_MIN_KHZ:
+        return Verdict("suspect", khz, f"Suspect: {fmt} cuts off at {khz} kHz, likely re-encoded from a lower bitrate")
     return Verdict("ok", khz, f"Checked: {khz} kHz")

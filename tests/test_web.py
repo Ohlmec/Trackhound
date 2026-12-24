@@ -221,7 +221,7 @@ def test_settings_page_overrides_env(tmp_path, monkeypatch):
         assert "YouTube Music" in page and "Set in .env only" in page and "SLSKD_API_KEY" in page
         form = {"scan_day": "tue", "scan_hour": "9", "lookback_days": "7", "genre_cap": "15",
                 "mixesdb_lookback_days": "60", "mixesdb_delay_seconds": "5", "versions": "ask",
-                "check_quality": "1", "clean_tags": "1", "slskd_search_gap": "3", "soundcloud": "1",
+                "check_quality": "1", "soulseek_lossy": "1", "clean_tags": "1", "slskd_search_gap": "3", "soundcloud": "1",
                 "youtube": "1", "soundcloud_gap": "5"}
         r = c.post("/settings", data=form, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/settings?saved=1"

@@ -103,7 +103,7 @@ def _download_job() -> None:
         if settings.beatport_enabled:
             length_for = lambda row: playlists.length_for(db, beatport_client(), row)  # noqa: E731
         downloader.run(db, slskd_client(), gap=settings.slskd_search_gap, length_for=length_for,
-                       versions=settings.versions)
+                       versions=settings.versions, lossy=settings.soulseek_lossy)
     _soundcloud_job()
     _youtube_job()
 
@@ -442,6 +442,7 @@ def downloads_page(request: Request):
         "rows": db.downloads(), "counts": db.download_counts(), "enabled": settings.soulseek_enabled,
         "running": downloader.is_running() or sc.is_running(), "error": error,
         "soundcloud": settings.soundcloud, "sc_streams": settings.soundcloud_streams, "youtube": settings.youtube,
+        "lossy": settings.soulseek_lossy,
         "library_count": db.library_count(), "library_scanned": db.meta("library_scanned_at"),
         "library_running": library.is_running(), "library_roots": len(_library_roots()),
     })
