@@ -229,7 +229,7 @@ class Candidate:
     username: str
     filename: str
     size: int
-    fmt: str  # "FLAC" or "MP3 320"
+    fmt: str  # "FLAC", "MP3 320", or with lossy=True "AAC 256", "MP3 192", "WAV"...
     length: int | None
     score: tuple = field(default_factory=tuple)
 
@@ -241,28 +241,58 @@ def _ext(f: dict) -> str:
     return ext
 
 
-def _format(f: dict) -> tuple[int, str] | None:
-    """(tier, label). FLAC first, MP3 at 320 second, everything else rejected."""
+# With the 192+ tier on, any audio format counts from this bitrate up (average for VBR).
+MIN_KBPS = 192
+ALAC_MIN_KBPS = 400  # an .m4a above this is Apple Lossless, not AAC
+OTHER_LOSSLESS = {"wav": "WAV", "aiff": "AIFF", "aif": "AIFF", "alac": "ALAC"}
+# How far a kbit goes next to MP3: AAC 192 holds up against roughly MP3 250. Opus and WMA
+# are marked down because most DJ software can't play them.
+CODECS = {"mp3": ("MP3", 1.0), "m4a": ("AAC", 1.3), "aac": ("AAC", 1.3), "ogg": ("OGG", 1.2),
+          "opus": ("OPUS", 0.5), "wma": ("WMA", 0.5)}
+
+
+def _kbps(f: dict) -> float | None:
+    """The bitrate the peer reports (the average, for VBR), or an estimate from size and
+    length. None when the peer sent too little to tell."""
+    if f.get("bitRate"):
+        return f["bitRate"]
+    if f.get("length") and f.get("size"):
+        return f["size"] * 8 / f["length"] / 1000
+    return None
+
+
+def _format(f: dict, lossy: bool = False) -> tuple[int, str] | None:
+    """(tier, label), lower tier is better, None = rejected. FLAC, then MP3 320. With
+    lossy also anything else from MIN_KBPS up: other lossless first, then by how good it
+    should sound, in steps of 32 kbps so near-equal files are settled by upload slots."""
     ext = _ext(f)
     if ext == "flac":
         return 0, "FLAC"
-    if ext == "mp3":
-        br = f.get("bitRate")
-        if not br and f.get("length") and f.get("size"):
-            br = f["size"] * 8 / f["length"] / 1000  # estimate kbps from size
-        if br and br >= 315:
-            return 1, "MP3 320"
-    return None
+    br = _kbps(f)
+    if ext == "mp3" and br and br >= 315:
+        return 1, "MP3 320"
+    if not lossy:
+        return None
+    if ext in OTHER_LOSSLESS:
+        return 2, OTHER_LOSSLESS[ext]
+    if ext not in CODECS or not br or br < MIN_KBPS:
+        return None
+    if ext == "m4a" and br >= ALAC_MIN_KBPS:
+        return 2, "ALAC"
+    codec, weight = CODECS[ext]
+    return 50 - int(min(br, 512) * weight // 32), f"{codec} {round(br)}"
 
 
 def choose(responses: list[dict], artist: str, title: str, mix: str | None,
            ref_length: int | None = None, skip_users: set[str] | None = None,
-           strict: bool = True, why: Counter | None = None) -> Candidate | None:
+           strict: bool = True, why: Counter | None = None,
+           lossy: bool = False) -> Candidate | None:
     """Best acceptable file, or None. ref_length (seconds) rejects edits when known.
 
     strict=False is the second try when nothing fit: the length no longer has to match
     Beatport (which prefers the extended mix) and radio edits are allowed, so a famous
     track still lands as its single version. The longer, the better.
+    lossy=True also accepts any format from MIN_KBPS up, ranked under FLAC and 320.
     why, if given, counts the reason each file was turned down."""
     skip_users = skip_users or set()
     why = why if why is not None else Counter()
@@ -288,9 +318,9 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
             if f.get("isLocked"):
                 why["locked"] += 1
                 continue
-            fmt = _format(f)
+            fmt = _format(f, lossy)
             if not fmt:
-                why["not FLAC/MP3 320"] += 1
+                why["under 192k or unknown" if lossy else "not FLAC/MP3 320"] += 1
                 continue
             path = f.get("filename", "")
             path_n = norm(path)

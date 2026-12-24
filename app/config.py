@@ -45,8 +45,11 @@ class Settings:
     # Your existing library, mounted read-only under /library (see docker-compose).
     # Tracks you already own in good quality aren't downloaded.
     library_path: Path = Path(os.environ.get("LIBRARY_PATH", "/library"))
-    # Check FLAC/320 downloads for fake quality (spectral cutoff) and look for a better copy.
+    # Check downloads for fake quality (spectral cutoff) and look for a better copy.
     check_quality: bool = os.environ.get("CHECK_QUALITY", "1") != "0"
+    # When Soulseek has no FLAC or MP3 320: take any format from 192 kbps up there
+    # before trying SoundCloud and YouTube.
+    soulseek_lossy: bool = os.environ.get("SOULSEEK_LOSSY", "1") != "0"
     # Pause between Soulseek searches, to be a polite client.
     slskd_search_gap: int = _int("SLSKD_SEARCH_GAP", 3)
 
@@ -121,8 +124,10 @@ EDITABLE: tuple[Field, ...] = (
     Field("versions", "Downloads", "Other versions",
           "When there's no exact match but the single or radio edit turns up.", "choice",
           (("ask", "Ask me (Needs your OK)"), ("any", "Take it"), ("strict", "Never"))),
+    Field("soulseek_lossy", "Downloads", "Accept 192 kbps and up",
+          "When Soulseek has no FLAC or MP3 320, take any format from 192 kbps up there before trying the fallbacks."),
     Field("check_quality", "Downloads", "Fake-quality check",
-          "Check FLAC/320 files for a transcode cutoff and look for a better copy."),
+          "Check Soulseek files for a transcode cutoff and look for a better copy."),
     Field("clean_tags", "Downloads", "Clean up tags", "Rewrite tags from Beatport or the tracklist when filing."),
     Field("slskd_search_gap", "Downloads", "Soulseek search gap (s)", "Pause between Soulseek searches.", "int", lo=1, hi=60),
     Field("soundcloud", "Fallbacks", "SoundCloud", "Try SoundCloud for what Soulseek can't find (uploader downloads)."),

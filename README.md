@@ -26,7 +26,7 @@ Nothing else needs an account: MixesDB, 1001Tracklists and SoundCloud all work w
 
 Once a week it checks MixesDB for new sets from the DJs and genres on your watchlist, saves the tracklists, and gives you a web page to pick sets from. Tracklists from 1001Tracklists and playlists from Beatport and Spotify come in through a **Send to Trackhound** bookmark you click in your own browser, or as a playlist CSV. Picked sets can go to:
 
-- **Soulseek** (optional): downloads through slskd behind a VPN, FLAC first, MP3 320 if there's no FLAC, filed into one folder per set with an `.m3u8` playlist.
+- **Soulseek** (optional): downloads through slskd behind a VPN, FLAC first, then MP3 320, then anything at 192 kbps or better, filed into one folder per set with an `.m3u8` playlist.
 - **Beatport**: one exact link per track to add to your own playlists, or (experimental) a playlist built on a throwaway account.
 - **CSV / text**: a Soulseek CSV (`Artist,Title,Album,Length`, what sldl and similar tools read), a full CSV, and a plain list.
 
@@ -116,13 +116,13 @@ Setup, once:
 How it works:
 
 - Every 3 minutes Trackhound reads the VPN's forwarded port from gluetun and sets it as slskd's listen port, since the port changes now and then and slskd forgets it on restart.
-- **Download picks on Soulseek** (main page) or **Download on Soulseek** (a set page) queues the tracks. Each one is searched and the best file is picked: FLAC first, MP3 320 if there's no FLAC, anything lower skipped. Locked files, radio edits, the wrong remix and very short files are skipped too. Users with a free slot and a short queue come first.
+- **Download picks on Soulseek** (main page) or **Download on Soulseek** (a set page) queues the tracks. Each one is searched and the best file is picked: FLAC first, MP3 320 if there's no FLAC. If no search finds either, the best file of any format at 192 kbps or better is taken (WAV/AIFF/ALAC first, then by bitrate, with AAC counted as better than MP3 at the same rate). That beats the 128-160k streams the fallbacks give. For VBR files the average counts, and a missing bitrate is worked out from size and length; if neither is known the file is skipped. `SOULSEEK_LOSSY=0` sticks to FLAC and 320. Locked files, radio edits, the wrong remix and very short files are skipped too. Users with a free slot and a short queue come first.
 - The **Downloads** page shows progress. A failed transfer is retried from a different user. "Retry not found / failed" searches again later.
 - Finished files are filed into one folder per set: `MUSIC_DIR/complete/<DJ> - <Set>/NN Artist - Title (Mix).flac`, in set order. A track in more than one set is hard-linked into each folder, so it takes no extra space.
 - When the Beatport lookup is set up, a file more than 10 seconds off Beatport's length for that version is skipped, which catches edits that slip past the filename checks.
 - Searches run as artist + title, then without the remixer, then on the title alone (two or more words). Words with an apostrophe ("Don't") are left out of the Soulseek search, since peers index them differently, but the file still has to match them, in any spelling (Don't, Dont, Don_t).
 - If nothing matches exactly but another version of the same track turns up (the single or radio edit when Beatport's length is the extended mix), it's held under **Needs your OK** at the top of the Downloads page, with a count on the nav tab. You see what the set wanted next to what was found (file, format, length vs Beatport) and approve or reject, one by one or in bulk. Approve downloads it (if the Soulseek peer has gone, it searches again and takes the other version). Reject keeps it not found and lets SoundCloud/YouTube look for the exact version. Remixes and wrong parts are never offered. `ANY_VERSION=1` takes other versions without asking, `ANY_VERSION=0` never does.
-- A track that isn't found says why, e.g. "48 files seen: 30 not FLAC/MP3 320, 12 length differs from Beatport".
+- A track that isn't found says why, e.g. "48 files seen: 30 under 192k or unknown, 12 length differs from Beatport".
 
 ### Without a VPN (not recommended)
 
@@ -148,7 +148,7 @@ The VPN setup stays the recommended one; switching later is just swapping the pr
 
 ## Clean tags
 
-As each file is filed, its tags are rewritten. Comments, URLs, uploader and ripper notes, other people's ReplayGain, lyrics and ID3v1 are removed. Artist, title (with the mix), label, genre, BPM, key, release and date come from the Beatport match, or from the tracklist if there's no match. Cover art is kept only if it's at least 500x500. MP3s get ID3v2.3, which rekordbox, Serato and Traktor all read. `CLEAN_TAGS=0` turns this off.
+As each file is filed, its tags are rewritten. Comments, URLs, uploader and ripper notes, other people's ReplayGain, lyrics and ID3v1 are removed. Artist, title (with the mix), label, genre, BPM, key, release and date come from the Beatport match, or from the tracklist if there's no match. Cover art is kept only if it's at least 500x500. MP3s get ID3v2.3, which rekordbox, Serato and Traktor all read. WAV, AIFF, OGG, Opus and WMA files keep the tags they came with. `CLEAN_TAGS=0` turns this off.
 
 ## Your existing library (no double downloads)
 
@@ -158,7 +158,7 @@ Before a track is searched it's looked up there by title, artist, remixer and pa
 
 ## Fake-quality check
 
-Finished FLAC and MP3 320 files are decoded for a minute and their spectrum checked. Lossy encoders cut the top off with a brick wall (about 16 kHz for 128k, 19-20 kHz for 320k); real lossless runs to 21-22 kHz. A FLAC that stops below 19.5 kHz, or a "320" below 18.5 kHz, is marked **suspect** with its cutoff. The file is still filed, and Trackhound searches once more, skipping that user. A clearly better copy replaces it; otherwise the suspect one stays. Nothing is deleted for being suspect: some real masters (old disco, vinyl rips) are rolled off on purpose. `CHECK_QUALITY=0` turns it off.
+Finished Soulseek files are decoded for a minute and their spectrum checked. Lossy encoders cut the top off with a brick wall (about 16 kHz for 128k, 19-20 kHz for 320k); real lossless runs to 21-22 kHz. A FLAC that stops below 19.5 kHz, a "320" below 18.5 kHz, or anything else below 17.5 kHz (real 192s reach about 18.5), is marked **suspect** with its cutoff. The file is still filed, and Trackhound searches once more, skipping that user. For a suspect FLAC or 320 it only looks for another FLAC or 320. A clearly better copy replaces it; otherwise the suspect one stays. Nothing is deleted for being suspect: some real masters (old disco, vinyl rips) are rolled off on purpose. `CHECK_QUALITY=0` turns it off.
 
 ## Playlists for your DJ software
 
@@ -202,6 +202,7 @@ Matches are cached and lookups are spaced a second apart. The login token is sav
 | `MUSIC_DIR` | ./music | Folder for downloads |
 | `PUID` / `PGID` | 1000 / 1000 | Owner of downloaded files and set folders |
 | `CLEAN_TAGS` | 1 | Rewrite tags as files are filed |
+| `SOULSEEK_LOSSY` | 1 | Take any format from 192 kbps up when Soulseek has no FLAC or MP3 320 |
 | `CHECK_QUALITY` | 1 | Fake-quality check |
 | `LIBRARY_DIR_1..3` | unset | Music you already own, mounted read-only |
 | `VPN_PROVIDER` / `VPN_TYPE` | protonvpn / wireguard | gluetun provider and protocol |

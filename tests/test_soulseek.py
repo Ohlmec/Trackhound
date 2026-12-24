@@ -258,3 +258,63 @@ def test_peer_with_slash_in_name_is_skipped():
     files = [f("Anyma - Eternity.flac")]
     best = sk.choose([resp("dj/peace", files), resp("ok", files, free=False)], "Anyma", "Eternity", None)
     assert best.username == "ok"
+
+
+def test_lossy_tiers_rank_below_320():
+    name = "Anyma - Eternity"
+    v0 = resp("v0", [f(name + ".mp3", bitRate=245)])
+    aac = resp("aac", [f(name + ".m4a", bitRate=256)], free=False, queue=9)
+    cbr = resp("cbr", [f(name + ".mp3", bitRate=320)], free=False, queue=99)
+    pick = lambda rs, lossy=True: sk.choose(rs, "Anyma", "Eternity", None, lossy=lossy)  # noqa: E731
+    assert pick([v0, aac, cbr]).fmt == "MP3 320"
+    assert pick([v0, aac]).fmt == "AAC 256"
+    assert pick([v0]).fmt == "MP3 245"
+    assert pick([v0, aac], lossy=False) is None
+    # any format from 192 up; AAC 192 beats MP3 192, WAV beats both, Opus comes last
+    rs = [resp(e, [f(f"{name}.{e}", bitRate=192)]) for e in ("opus", "mp3", "m4a", "wav")]
+    assert [pick(rs[:n]).fmt for n in (1, 2, 3, 4)] == ["OPUS 192", "MP3 192", "AAC 192", "WAV"]
+    # below 192, not audio, or nothing to judge by: out
+    for bad in (f(name + ".m4a", bitRate=191), f(name + ".mp3", bitRate=160), f(name + ".jpg", bitRate=256),
+                f(name + ".m4a", length=None)):
+        assert pick([resp("u", [bad])]) is None
+    # bitrate missing: worked out from size and length
+    assert pick([resp("u", [f(name + ".m4a", size=13_440_000)])]).fmt == "AAC 256"
+    assert pick([resp("u", [f(name + ".m4a", size=50_000_000)])]).fmt == "ALAC"
+
+
+class BySearch:
+    """Different results per query; records what was queued."""
+
+    def __init__(self, **results):
+        self.results, self.queued = results, []
+
+    def search(self, q, sleep=None):
+        return self.results.get("mix" if "vries" in q else "plain", [])
+
+    def enqueue(self, user, filename, size):
+        self.queued.append(user)
+
+
+def test_flac_from_a_later_search_beats_aac_from_the_first(tmp_path):
+    name = "Anyma - Eternity (Kevin de Vries Remix)"
+    aac, flac = resp("aac", [f(name + ".m4a", bitRate=256)]), resp("flac", [f(name + ".flac")])
+    for lossy, results, want in ((True, {"mix": [aac], "plain": [flac]}, "flac"),
+                                 (True, {"mix": [aac]}, "aac"), (False, {"mix": [aac]}, None)):
+        db = _db_with_track(tmp_path / f"{want}", mix="Kevin de Vries Remix")
+        client = BySearch(**results)
+        downloader.run(db, client, gap=0, sleep=lambda s: None, lossy=lossy)
+        row = db.downloads()[0]
+        assert client.queued == ([want] if want else [])
+        assert row["state"] == ("queued" if want else "not_found")
+        if want == "aac":
+            assert row["fmt"] == "AAC 256" and "No FLAC or MP3 320" in row["message"]
+
+
+def test_suspect_flac_is_not_swapped_for_aac(tmp_path):
+    for had, queued in (("FLAC", []), ("MP3 320", []), ("WAV", []), ("AAC 256", ["aac"])):
+        db = _db_with_track(tmp_path / had.replace(" ", ""), mix=None)
+        did = db.downloads()[0]["id"]
+        db.update_download(did, quality_retry=1, quality="suspect", cutoff_khz=16.0, fmt=had)
+        client = BySearch(plain=[resp("aac", [f("Anyma - Eternity.m4a", bitRate=256)])])
+        downloader.run(db, client, gap=0, sleep=lambda s: None, lossy=True)
+        assert client.queued == queued

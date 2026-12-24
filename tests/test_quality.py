@@ -32,6 +32,13 @@ def test_cutoff_spots_transcodes(tmp_path):
     v = j("fake.flac", "FLAC")
     assert v.status == "suspect" and 15 < v.cutoff_khz < 18 and "MP3" in v.note
     assert j("fake320.mp3", "MP3 320").status == "suspect"
+    ff("-i", src, "-c:a", "aac", "-b:a", "256k", tmp_path / "real.m4a")
+    ff("-i", src, "-q:a", "0", tmp_path / "v0.mp3")
+    ff("-i", tmp_path / "m128.mp3", "-c:a", "aac", "-b:a", "256k", tmp_path / "fake.m4a")
+    assert j("real.m4a", "AAC 256").status == "ok"
+    assert j("v0.mp3", "MP3 245").status == "ok"
+    assert j("fake.m4a", "AAC 256").status == "suspect"
+    assert j("fake.m4a", "ALAC").status == "suspect"
     assert j("m128.mp3", "AAC 160 (SC stream)").status == "unknown"  # not claiming 320
 
 
