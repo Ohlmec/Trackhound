@@ -324,6 +324,16 @@ def test_album_name_is_not_the_title():
     assert pick([wrong, right]).filename == right["filename"]
 
 
+def test_title_words_have_to_be_together():
+    pick = lambda title, name: sk.choose([resp("u", [f(name)])], "X CLUB.", title, None)  # noqa: E731
+    assert pick("With You", "X CLUB\\X CLUB. - Stay With Me - 03 - You're Not a Popstar.flac") is None
+    assert pick("With You", "X CLUB\\X CLUB. & Megra - With You (Extended Mix).flac")
+    assert pick("Don't You Worry", "X CLUB\\02 Don_t You Worry.flac")
+    assert pick("Black & White", "X CLUB\\Black and White.flac")
+    assert pick("One (Your Name)", "X CLUB\\One.flac")
+    assert pick("Hollow feat. Bonn", "X CLUB. feat. Bonn - Hollow.flac")
+
+
 def test_title_in_file_name_styles():
     for title, base in [
         ("Reload", "Sebastian Ingrosso-Reload-02 Reload (vocal version extended mix)"),

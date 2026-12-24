@@ -173,11 +173,18 @@ def has_words(want: set[str], have: set[str], have_n: str) -> bool:
 _TRACK_NO = re.compile(r"[-_]\s*(?:\d{1,2}[-.])?\d{2}(?=[\s._-])")
 
 
-def title_in(want: set[str], base: str) -> bool:
+def title_in(want: set[str], base: str, phrase: str = "") -> bool:
     """The title is in a file name (no folder, no extension), and not just as the album's
-    name: "Artist_More Than You Know_08_On My Way" is On My Way."""
+    name: "Artist_More Than You Know_08_On My Way" is On My Way.
+
+    phrase is the title as written. Its words have to be together and in order, so
+    "Stay With Me - 03 - You're Not a Popstar" isn't With You. "and" may be "&"."""
     base_n = norm(base)
     if not has_words(want, set(base_n.split()), base_n):
+        return False
+    phrase = re.sub(r"\b(?:feat|ft|featuring)\b\.?.*", " ", phrase, flags=re.I)  # often moved elsewhere
+    together = "".join(w for w in norm(phrase).split() if w != "and")
+    if together and not _spelled(together, [w for w in base_n.split() if w != "and"]):
         return False
     for m in _TRACK_NO.finditer(base):
         after = norm(base[m.end():])
@@ -357,7 +364,8 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
     why, if given, counts the reason each file was turned down."""
     skip_users = skip_users or set()
     why = why if why is not None else Counter()
-    t_words = set(_words(re.sub(r"\(.*?\)|\[.*?\]", " ", title)))
+    plain_title = re.sub(r"\(.*?\)|\[.*?\]", " ", title)
+    t_words = set(_words(plain_title))
     m_words = set(mix_keywords(mix))
     mix_n = norm(mix or "")
     wants_edit = "edit" in mix_n or "radio" in mix_n or not strict
@@ -385,7 +393,7 @@ def choose(responses: list[dict], artist: str, title: str, mix: str | None,
             path = f.get("filename", "")
             base_n = norm(re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0])
             base_w = set(base_n.split())
-            if not title_in(t_words, re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0]):
+            if not title_in(t_words, re.split(r"[\\/]", path)[-1].rsplit(".", 1)[0], plain_title):
                 why["title differs"] += 1
                 continue
             if not artist_in(artist, path):
